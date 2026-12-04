@@ -1,0 +1,24 @@
+"""Build file para archivos de Protocol Buffers.
+
+Este archivo exporta los archivos .proto para que puedan ser usados
+por el cargo_build_script de bazel/rbe/crates/proto.
+"""
+
+# Exportar todos los archivos proto para que puedan ser referenciados
+# desde el cargo_build_script
+exports_files(
+    glob([
+        "*.proto",
+        "**/*.proto",
+    ]),
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "all_protos",
+    srcs = glob([
+        "*.proto",
+        "**/*.proto",
+    ]),
+    visibility = ["//visibility:public"],
+)

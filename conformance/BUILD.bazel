@@ -4,3 +4,16 @@ sh_binary(
     name = "run",
     srcs = ["run.sh"],
 )
+
+sh_binary(
+    name = "ci",
+    srcs = ["ci.sh"],
+    args = [
+        "$(rootpath //:ferris-server)",
+        "$(rootpaths //oci:worker.arm64)",
+    ],
+    data = [
+        "//:ferris-server",
+        "//oci:worker.arm64",
+    ],
+)

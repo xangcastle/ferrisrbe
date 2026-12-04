@@ -8,10 +8,14 @@ const ENV_CONFIG_MARKER =
 
 /** In dev, fills the env-config tag the server fills in production. */
 function devEnvConfig(): Plugin {
+  const keycloakIssuer =
+    process.env.RBE_KEYCLOAK_URL && process.env.RBE_KEYCLOAK_REALM
+      ? `${process.env.RBE_KEYCLOAK_URL.replace(/\/+$/, "")}/realms/${process.env.RBE_KEYCLOAK_REALM}`
+      : undefined;
   const config = {
-    KEYCLOAK_URL: process.env.RBE_KEYCLOAK_URL,
-    KEYCLOAK_REALM: process.env.RBE_KEYCLOAK_REALM,
-    KEYCLOAK_CLIENT_ID: process.env.RBE_KEYCLOAK_CLIENT_ID,
+    OIDC_ISSUER: process.env.RBE_OIDC_ISSUER ?? keycloakIssuer,
+    OIDC_CLIENT_ID:
+      process.env.RBE_OIDC_CLIENT_ID ?? process.env.RBE_KEYCLOAK_CLIENT_ID,
   };
   return {
     name: "ferris-dev-env-config",

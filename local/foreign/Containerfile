@@ -1,0 +1,7 @@
+FROM docker.io/library/ubuntu:22.04
+ARG BAZELISK_URL
+ARG BAZELISK_SHA256
+RUN apt-get update -qq && \
+    apt-get install -y -qq --no-install-recommends build-essential ca-certificates curl git iptables jq openssh-client patch python3 unzip zip >/dev/null && \
+    curl -fsSL --retry 5 --retry-all-errors -o /usr/local/bin/bazel "$BAZELISK_URL" && echo "$BAZELISK_SHA256  /usr/local/bin/bazel" | sha256sum -c - && chmod +x /usr/local/bin/bazel && \
+    useradd -m -u 1000 podman

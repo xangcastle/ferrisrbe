@@ -1,0 +1,43 @@
+# A clean EKS cluster for spike 1B: two arm64 nodes in public subnets, no NAT gateway. The version is pinned because the one eksctl picks on
+# its own may be out of standard support, at six times the price. No pod reaches the nodes' metadata, and network policies hold.
+# `spike.sh eks` creates it with the bucket's name filled in, `spike.sh down eks` deletes it.
+apiVersion: eksctl.io/v1alpha5
+kind: ClusterConfig
+metadata:
+  name: ferris-spike
+  region: us-east-1
+  version: "1.37"
+  tags: {purpose: ferris-spike}
+iam:
+  withOIDC: true
+  serviceAccounts:
+    - metadata: {name: rbe-cache, namespace: ferris}
+      attachPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: [s3:GetObject, s3:PutObject, s3:DeleteObject, s3:AbortMultipartUpload, s3:ListMultipartUploadParts]
+            Resource: arn:aws:s3:::@BUCKET@/*
+          - {Effect: Allow, Action: s3:ListBucket, Resource: "arn:aws:s3:::@BUCKET@"}
+addons:
+  - name: vpc-cni
+    configurationValues: '{"enableNetworkPolicy": "true"}'
+  - name: coredns
+  - name: kube-proxy
+  - name: aws-ebs-csi-driver
+    wellKnownPolicies: {ebsCSIController: true}
+vpc:
+  nat: {gateway: Disable}
+managedNodeGroups:
+  - name: nodes
+    instanceType: m7g.xlarge
+    amiFamily: AmazonLinux2023
+    desiredCapacity: 2
+    minSize: 2
+    maxSize: 2
+    volumeSize: 60
+    volumeType: gp3
+    privateNetworking: false
+    disablePodIMDS: true
+    labels: {workload: ferris-spike}
+    tags: {purpose: ferris-spike}

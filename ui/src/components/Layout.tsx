@@ -11,7 +11,7 @@ import {
   ZapIcon,
 } from "lucide-react";
 import { cn } from "cn";
-import { keycloak } from "@/auth/keycloak";
+import { logout, profile as signedInProfile, signsIn } from "@/auth/oidc";
 import { useLiveStatus } from "@/hooks/useLive";
 import { ThemeToggle } from "@/components/theme";
 import {
@@ -86,10 +86,8 @@ function LiveIndicator() {
 }
 
 function UserMenu() {
-  if (!keycloak) return null;
-  const profile = keycloak.tokenParsed as
-    | { preferred_username?: string; email?: string; name?: string }
-    | undefined;
+  if (!signsIn) return null;
+  const profile = signedInProfile();
   const name = profile?.name ?? profile?.preferred_username ?? "Signed in";
   const initials = name
     .split(/\s+/)
@@ -120,7 +118,7 @@ function UserMenu() {
               {profile?.preferred_username}
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={() => keycloak?.logout()}>
+            <DropdownMenuItem onClick={() => void logout()}>
               <LogOutIcon /> Log out
             </DropdownMenuItem>
           </DropdownMenuContent>

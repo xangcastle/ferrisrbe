@@ -1,0 +1,38 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+rust_library(
+    name = "proxy",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "rbe_proxy",
+    edition = "2021",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//crates/core",
+        "//crates/metrics",
+        "//:tls_roots",
+        "@rbe_crates//:axum",
+        "@rbe_crates//:bytes",
+        "@rbe_crates//:dashmap",
+        "@rbe_crates//:futures",
+        "@rbe_crates//:hex",
+        "@rbe_crates//:moka",
+        "@rbe_crates//:reqwest",
+        "@rbe_crates//:serde",
+        "@rbe_crates//:serde_json",
+        "@rbe_crates//:sha2",
+        "@rbe_crates//:thiserror",
+        "@rbe_crates//:tokio",
+        "@rbe_crates//:tokio-stream",
+        "@rbe_crates//:tokio-util",
+        "@rbe_crates//:tracing",
+    ],
+)
+
+rust_test(
+    name = "proxy_test",
+    crate = ":proxy",
+    edition = "2021",
+    deps = [
+        "@rbe_crates//:tempfile",
+    ],
+)

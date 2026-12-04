@@ -1,2 +1,7 @@
-ui/node_modules
+bazel-bin
+bazel-out
+bazel-rbe
+bazel-testlogs
 conformance/clients
+ui/node_modules
+third_party/criu

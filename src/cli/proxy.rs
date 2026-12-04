@@ -66,14 +66,14 @@ impl ProxyState {
         let current = self.tokens.read().await.clone();
         let renewed = oauth::refresh_with_endpoint(&self.config, &self.token_endpoint, &current)
             .await
-            .context("refrescando el token")?;
+            .context("refreshing the token")?;
         *self.tokens.write().await = renewed;
         store::save(&self.tokens.read().await.clone()).ok();
         Ok(())
     }
 }
 
-/// Options of `rbe-cli connect`.
+/// Options of `ferris-cli connect`.
 #[derive(Debug)]
 struct ConnectArgs {
     port: u16,
@@ -85,21 +85,17 @@ struct ConnectArgs {
 }
 
 /// Parse `connect` options over their defaults, of which the namespace and
-/// service come from `RBE_CONNECT_NAMESPACE` and `RBE_CONNECT_SERVICE` when
+/// service come from `FERRIS_CONNECT_NAMESPACE` and `FERRIS_CONNECT_SERVICE` when
 /// set; an unknown flag, a flag without a value or a port that does not
 /// parse is an error.
 fn parse_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
-    let env_or = |name: &str, default: &str| {
-        std::env::var(name)
-            .ok()
-            .filter(|value| !value.is_empty())
-            .unwrap_or_else(|| default.to_string())
-    };
+    let env_or =
+        |name: &str, default: &str| crate::env::var(name).unwrap_or_else(|| default.to_string());
     let mut parsed = ConnectArgs {
         port: 18080,
         grpc_port: 19094,
-        namespace: env_or("RBE_CONNECT_NAMESPACE", "default"),
-        service: env_or("RBE_CONNECT_SERVICE", "rbe-cache"),
+        namespace: env_or("FERRIS_CONNECT_NAMESPACE", "default"),
+        service: env_or("FERRIS_CONNECT_SERVICE", "rbe-cache"),
         remote_port: 8080,
         remote_grpc_port: 9094,
     };
@@ -108,12 +104,12 @@ fn parse_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
         let mut value = || {
             iter.next()
                 .cloned()
-                .with_context(|| format!("{flag} requiere un valor"))
+                .with_context(|| format!("{flag} needs a value"))
         };
         let port = |value: String| {
             value
                 .parse::<u16>()
-                .with_context(|| format!("{flag}: puerto invalido: {value}"))
+                .with_context(|| format!("{flag}: invalid port: {value}"))
         };
         match flag.as_str() {
             "--port" => parsed.port = port(value()?)?,
@@ -122,7 +118,7 @@ fn parse_args(args: &[String]) -> anyhow::Result<ConnectArgs> {
             "--service" => parsed.service = value()?,
             "--remote-port" => parsed.remote_port = port(value()?)?,
             "--remote-grpc-port" => parsed.remote_grpc_port = port(value()?)?,
-            other => bail!("flag desconocida: {other}"),
+            other => bail!("unknown flag: {other}"),
         }
     }
     Ok(parsed)
@@ -146,17 +142,17 @@ async fn wait_for_port(port: u16, timeout: Duration) -> anyhow::Result<()> {
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    bail!("el port-forward no abrio el puerto {port} en {timeout:?}")
+    bail!("the port-forward did not open port {port} in {timeout:?}")
 }
 
-/// `rbe-cli connect`: start `kubectl port-forward` to the rbe-cache service
+/// `ferris-cli connect`: start `kubectl port-forward` to the rbe-cache service
 /// and serve an authenticating reverse proxy on `localhost:<port>` until
 /// interrupted. The port-forward is killed when the proxy stops; if it does
 /// not open both ports within 30 seconds, kubectl's stderr is reported.
 pub async fn connect(args: &[String]) -> anyhow::Result<()> {
     let args = parse_args(args)?;
     let mut tokens = store::load()?
-        .ok_or_else(|| anyhow::anyhow!("no hay tokens; corre primero: rbe-cli login"))?;
+        .ok_or_else(|| anyhow::anyhow!("no FerrisRBE session: run ferris-cli login"))?;
     let config = OAuthConfig::of(&tokens);
     if tokens.expired() {
         tokens = oauth::refresh(&config, &tokens).await?;
@@ -179,7 +175,7 @@ pub async fn connect(args: &[String]) -> anyhow::Result<()> {
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true)
         .spawn()
-        .context("lanzando kubectl port-forward (kubectl debe estar en PATH)")?;
+        .context("starting kubectl port-forward (kubectl must be in PATH)")?;
 
     let forwarded = async {
         wait_for_port(internal_port, Duration::from_secs(30)).await?;
@@ -191,18 +187,18 @@ pub async fn connect(args: &[String]) -> anyhow::Result<()> {
             use tokio::io::AsyncReadExt as _;
             let mut stderr = stderr;
             let _ = stderr.read_to_string(&mut message).await;
-            bail!("{e}\nkubectl dijo: {message}");
+            bail!("{e}\nkubectl said: {message}");
         }
         bail!("{e}");
     }
     println!(
-        "port-forward activo: svc/{} ({}) -> 127.0.0.1:{}",
+        "port-forward up: svc/{} ({}) -> 127.0.0.1:{}",
         args.service, args.namespace, internal_port
     );
 
     let discovered = oauth::discover(&config).await?;
     let state = Arc::new(ProxyState {
-        client: reqwest::Client::builder().build()?,
+        client: rbe_tls_roots::http_client_builder().build()?,
         token_endpoint: discovered.token_endpoint,
         target: format!("http://127.0.0.1:{internal_port}"),
         tokens: RwLock::new(tokens),
@@ -216,13 +212,13 @@ pub async fn connect(args: &[String]) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", args.port)).await?;
     println!("FerrisRBE (API + /mcp) en http://localhost:{}", args.port);
     println!(
-        "FerrisRBE gRPC en grpc://localhost:{} (bazel build --config=remote-cache)",
+        "FerrisRBE gRPC at grpc://localhost:{} (bazel build --config=remote-cache)",
         args.grpc_port
     );
 
     let result = axum::serve(listener, app).await;
     port_forward.kill().await.ok();
-    result.context("proxy local")?;
+    result.context("local proxy")?;
     Ok(())
 }
 
@@ -234,7 +230,7 @@ async fn forward(State(state): State<Arc<ProxyState>>, request: Request) -> Resp
     let (parts, body) = request.into_parts();
     let bytes = match axum::body::to_bytes(body, usize::MAX).await {
         Ok(bytes) => bytes,
-        Err(e) => return bad_gateway(format!("leyendo el cuerpo: {e}")),
+        Err(e) => return bad_gateway(format!("reading the body: {e}")),
     };
     let path = parts
         .uri
@@ -252,14 +248,14 @@ async fn forward(State(state): State<Arc<ProxyState>>, request: Request) -> Resp
             Err(e) => {
                 return (
                     StatusCode::UNAUTHORIZED,
-                    format!("token no renovable: {e}; corre: rbe-cli login"),
+                    format!("token cannot be refreshed: {e}; run ferris-cli login"),
                 )
                     .into_response()
             }
         };
 
         let Some(headers) = upstream_headers(&parts.headers, &token) else {
-            return bad_gateway("token con caracteres invalidos".to_string());
+            return bad_gateway("token with invalid characters".to_string());
         };
 
         let response = state
@@ -280,10 +276,10 @@ async fn forward(State(state): State<Arc<ProxyState>>, request: Request) -> Resp
                 }
                 return map_response(response).await;
             }
-            Err(e) => return bad_gateway(format!("reenviando a {}: {e}", state.target)),
+            Err(e) => return bad_gateway(format!("forwarding to {}: {e}", state.target)),
         }
     }
-    bad_gateway("agotados los reintentos".to_string())
+    bad_gateway("out of retries".to_string())
 }
 
 /// The client's headers minus hop-by-hop ones, its own `Authorization` and
@@ -317,7 +313,7 @@ async fn map_response(response: reqwest::Response) -> Response {
     }
     builder
         .body(Body::from_stream(response.bytes_stream()))
-        .unwrap_or_else(|e| bad_gateway(format!("construyendo la respuesta: {e}")))
+        .unwrap_or_else(|e| bad_gateway(format!("building the response: {e}")))
 }
 
 fn bad_gateway(message: String) -> Response {
@@ -354,9 +350,9 @@ mod tests {
                 .unwrap_err()
                 .to_string()
         };
-        assert_eq!(error(&["--nope"]), "flag desconocida: --nope");
-        assert_eq!(error(&["--port"]), "--port requiere un valor");
-        assert_eq!(error(&["--port", "ouch"]), "--port: puerto invalido: ouch");
+        assert_eq!(error(&["--nope"]), "unknown flag: --nope");
+        assert_eq!(error(&["--port"]), "--port needs a value");
+        assert_eq!(error(&["--port", "ouch"]), "--port: invalid port: ouch");
     }
 
     #[test]

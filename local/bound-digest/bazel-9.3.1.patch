@@ -1,0 +1,49 @@
+--- a/src/main/java/com/google/devtools/build/lib/unix/UnixFileSystem.java
++++ b/src/main/java/com/google/devtools/build/lib/unix/UnixFileSystem.java
+@@ -31,7 +31,9 @@
+ import com.google.devtools.build.lib.vfs.SymlinkTargetType;
+ import java.io.File;
+ import java.io.IOException;
++import java.nio.ByteBuffer;
+ import java.util.ArrayDeque;
++import java.util.Arrays;
+ import java.util.Collection;
+ import javax.annotation.Nullable;
+ 
+@@ -393,7 +395,35 @@
+   public byte[] getFastDigest(PathFragment path) throws IOException {
+     // Attempt to obtain the digest from an extended attribute attached to the file. This is much
+     // faster than reading and digesting the file's contents on the fly, especially for large files.
+-    return hashAttributeName.isEmpty() ? null : getxattr(path, hashAttributeName, true);
++    if (hashAttributeName.isEmpty()) {
++      return null;
++    }
++    byte[] value = getxattr(path, hashAttributeName, true);
++    int digestLength = getDigestFunction().getHashFunction().bits() / Byte.SIZE;
++    if (value == null || value.length != digestLength + 2 * Long.BYTES) {
++      return value;
++    }
++    return boundDigest(value, digestLength, stat(path, true));
++  }
++
++  /**
++   * The digest of an attribute value {@code digest || size || mtime}, the size in bytes and the
++   * mtime in milliseconds since the epoch, both big-endian, when they still describe the file.
++   *
++   * <p>A tool that writes a file in place keeps its extended attributes, so a bare digest would
++   * outlive the contents it describes. Bound to the size and mtime it was computed for, it no
++   * longer counts once the file is written: Bazel then reads the file as it would without the
++   * attribute.
++   */
++  @Nullable
++  static byte[] boundDigest(byte[] value, int digestLength, FileStatus stat) throws IOException {
++    ByteBuffer binding = ByteBuffer.wrap(value, digestLength, 2 * Long.BYTES);
++    long size = binding.getLong();
++    long mtime = binding.getLong();
++    if (stat.getSize() != size || stat.getLastModifiedTime() != mtime) {
++      return null;
++    }
++    return Arrays.copyOf(value, digestLength);
+   }
+ 
+   @Override

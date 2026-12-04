@@ -1,6 +1,7 @@
 import axios from "axios";
 import type {
   BuildPage,
+  BuildStatus,
   Page,
   BuildSummary,
   GlobalStats,
@@ -16,7 +17,7 @@ import type {
   TestSummary,
   TestExecution,
 } from "../types";
-import { authHeader, keycloak } from "../auth/keycloak";
+import { authHeader, login } from "../auth/oidc";
 
 const api = axios.create({
   baseURL: "/api",
@@ -35,7 +36,7 @@ api.interceptors.request.use(async (config) => {
 
 api.interceptors.response.use(undefined, (error) => {
   if (axios.isAxiosError(error) && error.response?.status === 401) {
-    keycloak?.login();
+    void login();
   }
   return Promise.reject(error);
 });
@@ -50,6 +51,7 @@ export interface BuildsQuery {
   cursor?: string;
   branch?: string;
   pr?: string;
+  status?: BuildStatus;
 }
 
 export async function getBuilds(query: BuildsQuery = {}): Promise<BuildPage> {
@@ -150,11 +152,16 @@ export async function getTargets(
   return data;
 }
 
+/** Executions a detail page loads: the newest ones; the server caps a page at 1,000. */
+export const HISTORY_PAGE = 500;
+
 export async function getTargetHistory(
   label: string,
-): Promise<TargetExecution[]> {
-  const { data } = await api.get<TargetExecution[]>(
+  limit = HISTORY_PAGE,
+): Promise<Page<TargetExecution>> {
+  const { data } = await api.get<Page<TargetExecution>>(
     `/targets/${encodeURIComponent(label)}`,
+    { params: { limit } },
   );
   return data;
 }
@@ -168,9 +175,13 @@ export async function getTests(
   return data;
 }
 
-export async function getTestHistory(label: string): Promise<TestExecution[]> {
-  const { data } = await api.get<TestExecution[]>(
+export async function getTestHistory(
+  label: string,
+  limit = HISTORY_PAGE,
+): Promise<Page<TestExecution>> {
+  const { data } = await api.get<Page<TestExecution>>(
     `/tests/${encodeURIComponent(label)}`,
+    { params: { limit } },
   );
   return data;
 }

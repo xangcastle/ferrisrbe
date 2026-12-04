@@ -1,0 +1,21 @@
+load("@aspect_rules_py//py:defs.bzl", "py_binary", "py_library", "py_test")
+
+# gazelle:exclude summary_test.py
+
+py_library(
+    name = "coverage",
+    srcs = ["summary.py"],
+    imports = ["."],
+)
+
+py_binary(
+    name = "summary",
+    srcs = ["summary.py"],
+)
+
+py_test(
+    name = "summary_test",
+    size = "small",
+    srcs = ["summary_test.py"],
+    deps = [":coverage"],
+)

@@ -1,13 +1,15 @@
-//! rbe-cli — Keycloak login and local access to a private FerrisRBE.
+//! ferris-cli — OpenID Connect login and local access to a private FerrisRBE.
 //!
 //! `login` runs the OAuth2 Authorization Code + PKCE loopback flow against
-//! the realm and client in `RBE_KEYCLOAK_*` and persists tokens to
-//! ~/.rbe/token.json, which later refreshes reuse. `connect` keeps a kubectl
+//! the issuer and client in `FERRIS_OIDC_*` and persists tokens to
+//! ~/.ferris/token.json, which later refreshes reuse. `connect` keeps a kubectl
 //! port-forward to the in-cluster server alive: HTTP goes through a local reverse proxy that injects the
 //! Bearer token and refreshes it on expiry or 401, so MCP clients and curl can
 //! just talk to http://localhost:<port>; gRPC is forwarded as is, and Bazel
 //! authenticates it through `credential-helper`.
 
+mod env;
+mod mcp;
 mod oauth;
 mod proxy;
 mod store;
@@ -18,26 +20,33 @@ use anyhow::Context as _;
 use oauth::OAuthConfig;
 
 /// Help text printed by `help`, `--help`, `-h` and a bare invocation.
-const USAGE: &str = "rbe-cli — acceso autenticado a FerrisRBE
+const USAGE: &str = "ferris-cli — authenticated access to FerrisRBE
 
 USAGE:
-  rbe-cli login [--force]      Login OAuth2 (PKCE, loopback) contra Keycloak
-  rbe-cli token [--refresh]    Imprime el access token vigente
-  rbe-cli connect [OPTIONS]    Port-forward al clúster + proxy local con Bearer
-  rbe-cli install              Copia este binario a ~/.rbe/bin/rbe-cli
-  rbe-cli credential-helper get
-                               Credential helper de Bazel (--credential_helper)
+  ferris-cli login             OAuth2 login (PKCE, loopback) against the OIDC issuer
+  ferris-cli token [--refresh] Print the current access token
+  ferris-cli connect [OPTIONS] Port-forward to the cluster + local proxy with a Bearer token
+  ferris-cli mcp               Stdio MCP server in front of the public MCP endpoint
+                               (FERRIS_MCP_URL, or the one install saved)
+  ferris-cli install           Copy this binary to ~/.ferris/bin/ferris-cli and save
+                               FERRIS_MCP_URL, if set, in ~/.ferris/config.json
+  ferris-cli credential-helper get
+                               Bazel credential helper (--credential_helper)
 
 CONNECT OPTIONS:
-  --port <PORT>             Puerto local del proxy HTTP (default 18080)
-  --grpc-port <PORT>        Puerto local del gRPC reenviado (default 19094)
-  --namespace <NS>          Namespace del servicio (default $RBE_CONNECT_NAMESPACE o default)
-  --service <SVC>           Servicio a reenviar (default $RBE_CONNECT_SERVICE o rbe-cache)
-  --remote-port <P>         Puerto HTTP del server en el pod (default 8080)
-  --remote-grpc-port <P>    Puerto gRPC del server en el pod (default 9094)
+  --port <PORT>             Local port of the HTTP proxy (default 18080)
+  --grpc-port <PORT>        Local port of the forwarded gRPC (default 19094)
+  --namespace <NS>          Namespace of the service (default $FERRIS_CONNECT_NAMESPACE or default)
+  --service <SVC>           Service to forward (default $FERRIS_CONNECT_SERVICE or rbe-cache)
+  --remote-port <P>         HTTP port of the server in the pod (default 8080)
+  --remote-grpc-port <P>    gRPC port of the server in the pod (default 9094)
 
 ENV (login):
-  RBE_KEYCLOAK_URL / RBE_KEYCLOAK_REALM / RBE_KEYCLOAK_CLIENT_ID";
+  FERRIS_OIDC_ISSUER / FERRIS_OIDC_CLIENT_ID
+
+Each FERRIS_* variable is also read as RBE_* (rbe-cli's name), and the issuer
+as RBE_KEYCLOAK_URL / RBE_KEYCLOAK_REALM / RBE_KEYCLOAK_CLIENT_ID, until the
+next release; ~/.rbe is read when ~/.ferris has no login yet.";
 
 #[tokio::main]
 async fn main() {
@@ -54,33 +63,27 @@ async fn run() -> anyhow::Result<()> {
         Some("login") => login().await,
         Some("token") => print_token(&args[1..]).await,
         Some("connect") => proxy::connect(&args[1..]).await,
+        Some("mcp") => mcp::run().await,
         Some("install") => install(),
         Some("credential-helper") => credential_helper(&args[1..]).await,
         Some("--help" | "-h" | "help") | None => {
             println!("{USAGE}");
             Ok(())
         }
-        Some(other) => anyhow::bail!("comando desconocido: {other}\n\n{USAGE}"),
+        Some(other) => anyhow::bail!("unknown command: {other}\n\n{USAGE}"),
     }
 }
 
-/// `rbe-cli login`: interactive login, then persist the tokens.
+/// `ferris-cli login`: interactive login, then persist the tokens.
 async fn login() -> anyhow::Result<()> {
     let config = OAuthConfig::from_env()?;
     let output = oauth::login_interactive(&config).await?;
-    store::save(&store::StoredTokens {
-        keycloak_url: config.keycloak_url.clone(),
-        realm: config.realm.clone(),
-        client_id: config.client_id.clone(),
-        access_token: output.access_token,
-        refresh_token: output.refresh_token,
-        expires_at: oauth::expires_at(output.expires_in),
-    })?;
-    println!("Login OK. Tokens en {}", store::path().display());
+    store::save(&config.stored(output))?;
+    println!("Login OK. Tokens in {}", store::path().display());
     Ok(())
 }
 
-/// `rbe-cli token`: print a valid access token, refreshing it when it is
+/// `ferris-cli token`: print a valid access token, refreshing it when it is
 /// about to expire or when `--refresh` is given.
 async fn print_token(args: &[String]) -> anyhow::Result<()> {
     let force_refresh = args.iter().any(|a| a == "--refresh");
@@ -92,7 +95,7 @@ async fn print_token(args: &[String]) -> anyhow::Result<()> {
 /// to expire or when `force_refresh` is set.
 async fn valid_access_token(force_refresh: bool) -> anyhow::Result<String> {
     let mut tokens = store::load()?
-        .ok_or_else(|| anyhow::anyhow!("no hay tokens; corre primero: rbe-cli login"))?;
+        .ok_or_else(|| anyhow::anyhow!("no FerrisRBE session: run ferris-cli login"))?;
     if force_refresh || tokens.expired() {
         tokens = oauth::refresh(&OAuthConfig::of(&tokens), &tokens).await?;
         store::save(&tokens)?;
@@ -100,7 +103,7 @@ async fn valid_access_token(force_refresh: bool) -> anyhow::Result<String> {
     Ok(tokens.access_token)
 }
 
-/// `rbe-cli credential-helper get`: the Bazel credential helper protocol.
+/// `ferris-cli credential-helper get`: the Bazel credential helper protocol.
 ///
 /// Bazel writes `{"uri": ...}` on stdin and reads the headers to attach to
 /// every remote cache, BES and remote downloader call for that URI. The
@@ -110,12 +113,12 @@ async fn valid_access_token(force_refresh: bool) -> anyhow::Result<String> {
 async fn credential_helper(args: &[String]) -> anyhow::Result<()> {
     anyhow::ensure!(
         args.first().map(String::as_str) == Some("get"),
-        "uso: rbe-cli credential-helper get"
+        "usage: ferris-cli credential-helper get"
     );
     let mut request = String::new();
     std::io::stdin()
         .read_to_string(&mut request)
-        .context("leyendo la peticion de Bazel")?;
+        .context("reading the request from Bazel")?;
     let token = valid_access_token(false).await?;
     println!("{}", credential_response(&token));
     Ok(())
@@ -125,24 +128,30 @@ fn credential_response(token: &str) -> serde_json::Value {
     serde_json::json!({ "headers": { "Authorization": [format!("Bearer {token}")] } })
 }
 
-/// `rbe-cli install`: copy the running binary to `~/.rbe/bin/rbe-cli`, the
-/// fixed path where `tools/rbe_credential_helper` looks for it. The copy is
-/// staged and renamed so a running helper is never overwritten in place.
+/// `ferris-cli install`: copy the running binary to
+/// `~/.ferris/bin/ferris-cli`, the fixed path a `--credential_helper` wrapper
+/// can point at, and keep `FERRIS_MCP_URL`, when set, for `mcp`. The copy is staged and renamed so a
+/// running helper is never overwritten in place.
 fn install() -> anyhow::Result<()> {
-    let source = std::env::current_exe().context("localizando el binario actual")?;
-    let bin = store::rbe_dir().join("bin");
-    std::fs::create_dir_all(&bin).with_context(|| format!("creando {}", bin.display()))?;
-    let staged = bin.join(".rbe-cli.partial");
-    std::fs::copy(&source, &staged).with_context(|| format!("copiando {}", source.display()))?;
+    if let Some(mcp_url) = env::var("FERRIS_MCP_URL") {
+        store::save_settings(&store::Settings {
+            mcp_url: Some(mcp_url),
+        })?;
+    }
+    let source = std::env::current_exe().context("locating the current binary")?;
+    let bin = store::ferris_dir().join("bin");
+    std::fs::create_dir_all(&bin).with_context(|| format!("creating {}", bin.display()))?;
+    let staged = bin.join(".ferris-cli.partial");
+    std::fs::copy(&source, &staged).with_context(|| format!("copying {}", source.display()))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
         std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))?;
     }
-    let target = bin.join("rbe-cli");
+    let target = bin.join("ferris-cli");
     std::fs::rename(&staged, &target)
-        .with_context(|| format!("instalando {}", target.display()))?;
-    println!("Instalado en {}", target.display());
+        .with_context(|| format!("installing {}", target.display()))?;
+    println!("Installed in {}", target.display());
     Ok(())
 }
 

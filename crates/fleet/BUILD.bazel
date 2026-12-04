@@ -1,0 +1,22 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+rust_library(
+    name = "fleet",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "rbe_fleet",
+    edition = "2021",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//crates/core",
+        "@rbe_crates//:dashmap",
+        "@rbe_crates//:serde",
+        "@rbe_crates//:tokio",
+        "@rbe_crates//:tracing",
+    ],
+)
+
+rust_test(
+    name = "fleet_test",
+    crate = ":fleet",
+    edition = "2021",
+)

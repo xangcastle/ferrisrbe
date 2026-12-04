@@ -1,0 +1,79 @@
+diff --git a/private/build.bzl b/private/build.bzl
+index 85d0928..bb7e8c6 100644
+--- a/private/build.bzl
++++ b/private/build.bzl
+@@ -10,7 +10,7 @@ produces out_dir as a TreeArtifact output. No shell is involved anywhere.
+ """
+ 
+ load("//private:validation.bzl", "vite_build_validation_error")
+-load("//private/helpers:node.bzl", "foreign_src_error", "link_package_name", "link_path", "staged_injected_files")
++load("//private/helpers:node.bzl", "consumer_short_path", "foreign_src_error", "link_package_name", "link_path", "staged_injected_files")
+ 
+ def _vite_build_impl(ctx):
+     node = ctx.toolchains["@rules_nodejs//nodejs:toolchain_type"].nodeinfo.node
+@@ -41,26 +41,28 @@ def _vite_build_impl(ctx):
+ 
+     staged = []
+     for f in ctx.files.srcs:
+-        error = foreign_src_error(f.short_path, ctx.label.name)
++        destination = consumer_short_path(f, ctx.label)
++        error = foreign_src_error(destination, ctx.label.name)
+         if error:
+             fail(error)
+-        staged.append({"source": f.path, "destination": f.short_path})
++        staged.append({"source": f.path, "destination": destination})
+     staged.extend(staged_injected_files(ctx))
+ 
+     manifest = {
+         "package": ctx.label.package,
+-        "config": ctx.file.config.short_path if ctx.attr.config else None,
++        "config": consumer_short_path(ctx.file.config, ctx.label) if ctx.attr.config else None,
+         "package_links": package_links,
+         "node_modules_root": node_modules_root,
+         "files": staged,
+     }
+     if ctx.attr.config:
+-        if ctx.file.config.short_path.startswith("../"):
++        config_path = consumer_short_path(ctx.file.config, ctx.label)
++        if config_path.startswith("../"):
+             fail(
+                 "rules_vite %s: config must live in the consuming repository " % ctx.label.name +
+-                "(got %s); generated configs from other repos are not stageable." % ctx.file.config.short_path,
++                "(got %s); generated configs from other repos are not stageable." % config_path,
+             )
+-        manifest["files"].append({"source": ctx.file.config.path, "destination": ctx.file.config.short_path})
++        manifest["files"].append({"source": ctx.file.config.path, "destination": config_path})
+     manifest_file = ctx.actions.declare_file(ctx.label.name + "_manifest.json")
+     ctx.actions.write(manifest_file, json.encode(manifest))
+ 
+diff --git a/private/helpers/node.bzl b/private/helpers/node.bzl
+index 3c84a47..03e2e41 100644
+--- a/private/helpers/node.bzl
++++ b/private/helpers/node.bzl
+@@ -176,6 +176,26 @@ def strip_injected_path(short_path, strip):
+         return (short_path[len(strip):], None)
+     return (short_path.rsplit("/", 1)[-1], None)
+ 
++def consumer_short_path(f, label):
++    """The path of `f` in the repository of the target that consumes it.
++
++    A file of the consuming target's own repository keeps its path there even
++    when that repository is not the main one (a module used as a dependency),
++    so the stage mirrors that repository's layout either way.
++
++    Args:
++      f: a File.
++      label: the consuming target's label.
++
++    Returns:
++      The repository-relative path for a file of the consumer's repository,
++      else the file's short_path (../<repo>/... for other repositories).
++    """
++    short_path = f.short_path
++    if short_path.startswith("../") and f.owner and f.owner.workspace_root == label.workspace_root:
++        return short_path.split("/", 2)[2]
++    return short_path
++
+ def foreign_src_error(short_path, target_name):
+     """Rejects srcs from other repositories before they reach the stage.
+ 

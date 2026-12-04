@@ -66,6 +66,7 @@ function RunStrip({ history }: { history: TestExecution[] }) {
 export default function TestDetail() {
   const { label = "" } = useParams<{ label: string }>();
   const [history, setHistory] = useState<TestExecution[]>([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -73,7 +74,11 @@ export default function TestDetail() {
     let cancelled = false;
     setLoading(true);
     getTestHistory(label)
-      .then((data) => !cancelled && setHistory(data))
+      .then((page) => {
+        if (cancelled) return;
+        setHistory([...page.items].reverse());
+        setTotal(page.total);
+      })
       .catch(
         (err) =>
           !cancelled &&
@@ -134,8 +139,8 @@ export default function TestDetail() {
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Stat
               icon={RepeatIcon}
-              label="Runs"
-              value={history.length.toLocaleString()}
+              label={total > history.length ? `Runs (last ${history.length.toLocaleString()} loaded)` : "Runs"}
+              value={total.toLocaleString()}
             />
             <Stat
               icon={CheckCircle2Icon}

@@ -1,24 +1,29 @@
 #!/usr/bin/env bash
-# A remote-apis-testing client against the local FerrisRBE (//local:up); see README.md.
-# Usage: bazel run //conformance:run -- <worker-image|bazel|recc> [bazel args...]
+# A remote-apis-testing client against the local FerrisRBE (@ferrisrbe//local:up); see README.md.
+# Usage: bazel run @ferrisrbe//conformance:run -- <worker-image|bazel> [bazel args...]
 set -euo pipefail
 
 # Versions of matrix.yml at remote-apis-testing 575ce53.
 BAZEL_VERSION=9.2.0
-BUILDBOX_VERSION=1.4.17
-LIBYAML_VERSION=0.2.5
-LIBCYAML_VERSION=1.4.2
 
-here="${BUILD_WORKSPACE_DIRECTORY:?run through bazel run}/conformance"
-endpoint="host.containers.internal:${FERRIS_LOCAL_GRPC_PORT:-9094}"
+module="${BUILD_WORKSPACE_DIRECTORY:?run through bazel run}"
+[[ -f $module/conformance/run.sh ]] || module=$module/bazel/rbe
+here="$module/conformance"
+# Same addressing as local/up.sh: by name from a podman machine VM, over the shared host network otherwise.
+if [[ "$(podman info --format '{{.Host.ServiceIsRemote}}')" == true ]]; then
+  endpoint="host.containers.internal:${FERRIS_LOCAL_GRPC_PORT:-9094}"
+  network=()
+else
+  endpoint="localhost:${FERRIS_LOCAL_GRPC_PORT:-9094}"
+  network=(--network=host)
+fi
 worker_image="localhost/ferrisrbe-conformance-worker"
-client="${1:?usage: run <worker-image|bazel|recc> [bazel args...]}"
+client="${1:?usage: run <worker-image|bazel> [bazel args...]}"
 shift
 
 image() {
   podman build --quiet --target "$1" --tag "localhost/ferrisrbe-conformance-$1" \
     --build-arg BAZEL_VERSION="$BAZEL_VERSION" \
-    --build-arg BUILDBOX_VERSION="$BUILDBOX_VERSION" \
     "$here" >/dev/null
   echo "localhost/ferrisrbe-conformance-$1"
 }
@@ -44,7 +49,7 @@ case "$client" in
       amd64) arch=x86_64 ;;
       *) echo "unsupported podman arch" >&2; exit 2 ;;
     esac
-    exec podman run --rm \
+    exec podman run --rm ${network[@]+"${network[@]}"} \
       -v "$here/clients/bazel:/work:ro,z" -w /work \
       "$(image bazel)" bazel build \
       --lockfile_mode=off \
@@ -63,36 +68,6 @@ case "$client" in
       --noremote_accept_cached \
       --symlink_prefix=/ \
       "$@" @abseil-hello//:hello_main
-    ;;
-  recc)
-    exec podman run --rm \
-      -e RECC_SERVER="$endpoint" \
-      -e RECC_INSTANCE=remote-execution \
-      -e RECC_REMOTE_PLATFORM_OSFamily=linux \
-      -e RECC_REMOTE_PLATFORM_CHROOT=false \
-      -e RECC_RETRY_LIMIT=5 \
-      -e RECC_RETRY_DELAY=1000 \
-      -e RECC_SKIP_CACHE=1 \
-      -e CC="/usr/local/bin/recc /usr/bin/gcc" \
-      -e LIBYAML_VERSION="$LIBYAML_VERSION" \
-      -e LIBCYAML_VERSION="$LIBCYAML_VERSION" \
-      "$(image recc)" sh -euxc '
-        prefix=/tmp/local
-        cd /tmp
-        curl -fsSL -o libyaml.tar.gz "https://github.com/yaml/libyaml/releases/download/$LIBYAML_VERSION/yaml-$LIBYAML_VERSION.tar.gz"
-        tar -xzf libyaml.tar.gz
-        cd "yaml-$LIBYAML_VERSION"
-        ./configure --prefix="$prefix" --disable-shared --enable-static
-        make -j"$(nproc)"
-        make install
-        cd ..
-        git clone --depth=1 --branch "v$LIBCYAML_VERSION" https://github.com/tlsa/libcyaml.git
-        cd libcyaml
-        cp "$prefix/include/yaml.h" include/yaml.h
-        export PKG_CONFIG_PATH="$prefix/lib/pkgconfig"
-        make
-        make test
-      '
     ;;
   *)
     echo "unknown client: $client" >&2

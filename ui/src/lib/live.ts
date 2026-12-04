@@ -1,5 +1,5 @@
 import type { LiveEvent, LiveTopic } from "../types";
-import { keycloak } from "../auth/keycloak";
+import { freshToken } from "../auth/oidc";
 
 type Handler = (event: LiveEvent) => void;
 type StatusHandler = (status: LiveStatus) => void;
@@ -26,14 +26,8 @@ class LiveClient {
 
   private async url() {
     const proto = location.protocol === "https:" ? "wss:" : "ws:";
-    try {
-      await keycloak?.updateToken(30);
-    } catch {
-      /* token beyond refresh: connect anyway, the server rejects and we retry */
-    }
-    const token = keycloak?.token
-      ? `?token=${encodeURIComponent(keycloak.token)}`
-      : "";
+    const fresh = await freshToken();
+    const token = fresh ? `?token=${encodeURIComponent(fresh)}` : "";
     return `${proto}//${location.host}/api/ws${token}`;
   }
 

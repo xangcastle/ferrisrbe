@@ -1,0 +1,45 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+rust_library(
+    name = "worker",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "rbe_worker",
+    edition = "2021",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//crates/core",
+        "//crates/proto",
+        "//crates/storage",
+        "@rbe_crates//:bytes",
+        "@rbe_crates//:futures",
+        "@rbe_crates//:hex",
+        "@rbe_crates//:libc",
+        "@rbe_crates//:prost",
+        "@rbe_crates//:sha2",
+        "@rbe_crates//:tokio",
+        "@rbe_crates//:tokio-util",
+        "@rbe_crates//:tracing",
+    ],
+)
+
+rust_test(
+    name = "worker_test",
+    crate = ":worker",
+    data = select({
+        "@platforms//cpu:aarch64": ["//third_party/bubblewrap:bwrap.linux_arm64"],
+        "@platforms//cpu:x86_64": ["//third_party/bubblewrap:bwrap.linux_amd64"],
+    }),
+    edition = "2021",
+    env = select({
+        "@platforms//cpu:aarch64": {"RBE_TEST_BWRAP": "$(rootpath //third_party/bubblewrap:bwrap.linux_arm64)"},
+        "@platforms//cpu:x86_64": {"RBE_TEST_BWRAP": "$(rootpath //third_party/bubblewrap:bwrap.linux_amd64)"},
+    }),
+    proc_macro_deps = [
+        "@rbe_crates//:async-trait",
+    ],
+    tags = ["rbe-privileged"],
+    deps = [
+        "@rbe_crates//:tempfile",
+        "@rbe_crates//:uuid",
+    ],
+)

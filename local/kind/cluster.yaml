@@ -1,0 +1,9 @@
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    extraPortMappings:
+      - {containerPort: 30094, hostPort: 30094, protocol: TCP}
+      - {containerPort: 30095, hostPort: 30095, protocol: TCP}
+      - {containerPort: 30096, hostPort: 30096, protocol: TCP}
+      - {containerPort: 30080, hostPort: 30080, protocol: TCP}

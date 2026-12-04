@@ -26,6 +26,8 @@ def _declare(ctx, target, suffix, sibling):
     return ctx.actions.declare_file("{}.{}.{}".format(target.label.name, _MNEMONIC, suffix), sibling = sibling)
 
 def _clippy_aspect_impl(target, ctx):
+    if ctx.attr._packages and not [p for p in ctx.attr._packages if target.label.package == p or target.label.package.startswith(p + "/")]:
+        return []
     crate_info = rust_clippy_action.get_clippy_ready_crate_info(target, ctx)
     if not crate_info:
         return []
@@ -73,7 +75,7 @@ echo "$code" > "$5"
         rules_lint_machine = depset([machine, machine_exit_code]),
     )]
 
-def lint_clippy_aspect(config, extra_flags = []):
+def lint_clippy_aspect(config, extra_flags = [], packages = []):
     """A clippy linter aspect.
 
     Args:
@@ -82,6 +84,8 @@ def lint_clippy_aspect(config, extra_flags = []):
         extra_flags: flags appended to every clippy invocation, after the
             crate's own `lint_config`. Without any, clippy uses its default
             lint groups.
+        packages: package prefixes whose crates are linted; empty lints every
+            crate of the main repository.
 
     Returns:
         The aspect, to be referenced from the aspect CLI lint configuration.
@@ -99,6 +103,9 @@ def lint_clippy_aspect(config, extra_flags = []):
             ),
             "_extra_clippy_flags": attr.string_list(
                 default = extra_flags,
+            ),
+            "_packages": attr.string_list(
+                default = packages,
             ),
             "_extra_rustc_flag": attr.label(
                 default = "@rules_rust//rust/settings:extra_rustc_flag",

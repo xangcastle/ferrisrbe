@@ -4,11 +4,13 @@ sh_binary(
     name = "up",
     srcs = ["up.sh"],
     args = [
-        "$(rootpath //:server)",
+        "$(rootpath //:ferris-server)",
         "$(rootpaths //oci:worker.arm64)",
+        "$(rootpaths //third_party/bubblewrap:bwrap.linux_arm64)",
     ],
     data = [
-        "//:server",
+        "//:ferris-server",
         "//oci:worker.arm64",
+        "//third_party/bubblewrap:bwrap.linux_arm64",
     ],
 )

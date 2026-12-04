@@ -1,4 +1,4 @@
-"""Linter aspects of the FerrisRBE workspace, wired into `bazel aspect lint`."""
+"""Linter aspects of FerrisRBE, which lint the crates of this module when it is the main repository."""
 
 load(":clippy.bzl", "lint_clippy_aspect")
 

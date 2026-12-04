@@ -104,6 +104,7 @@ function RunChart({
 export default function TargetDetail() {
   const { label = "" } = useParams<{ label: string }>();
   const [raw, setRaw] = useState<TargetExecution[]>([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -111,7 +112,11 @@ export default function TargetDetail() {
     let cancelled = false;
     setLoading(true);
     getTargetHistory(label)
-      .then((data) => !cancelled && setRaw(data))
+      .then((page) => {
+        if (cancelled) return;
+        setRaw([...page.items].reverse());
+        setTotal(page.total);
+      })
       .catch(
         (err) =>
           !cancelled &&
@@ -179,7 +184,7 @@ export default function TargetDetail() {
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Stat
               icon={RepeatIcon}
-              label="Builds"
+              label={total > raw.length ? `Builds (last ${raw.length.toLocaleString()} of ${total.toLocaleString()} runs)` : "Builds"}
               value={history.length.toLocaleString()}
             />
             <Stat

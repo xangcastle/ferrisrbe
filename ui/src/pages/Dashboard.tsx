@@ -72,7 +72,13 @@ function StatCard({
   );
 }
 
-function StatCards({ stats }: { stats: GlobalStats }) {
+function StatCards({
+  stats,
+  running,
+}: {
+  stats: GlobalStats;
+  running: number;
+}) {
   const finished =
     stats.successful_builds +
     stats.failed_builds +
@@ -91,6 +97,12 @@ function StatCards({ stats }: { stats: GlobalStats }) {
         {stats.interrupted_builds
           ? ` · ${stats.interrupted_builds.toLocaleString()} interrupted`
           : ""}
+        {stats.probe_builds
+          ? ` · ${stats.probe_builds.toLocaleString()} probes`
+          : ""}
+        {stats.since
+          ? ` · since ${new Date(stats.since).toLocaleDateString()}`
+          : ""}
       </StatCard>
       <StatCard
         title="Success rate"
@@ -101,16 +113,17 @@ function StatCards({ stats }: { stats: GlobalStats }) {
       </StatCard>
       <StatCard
         title="Running now"
-        value={stats.in_progress_builds.toLocaleString()}
+        value={running.toLocaleString()}
         icon={ActivityIcon}
       >
-        {stats.in_progress_builds === 0 ? "Idle" : "Streaming live from Bazel"}
+        {running === 0 ? "Idle" : "Streaming live from Bazel"}
       </StatCard>
       <StatCard
-        title="Actions"
-        value={stats.total_actions.toLocaleString()}
+        title="Executed actions"
+        value={(stats.executed_actions ?? 0).toLocaleString()}
         icon={CpuIcon}
       >
+        {(stats.cached_actions ?? 0).toLocaleString()} cached ·{" "}
         {stats.failed_actions.toLocaleString()} failed
       </StatCard>
     </div>
@@ -131,9 +144,14 @@ function DashboardSkeleton() {
 }
 
 export default function Dashboard() {
-  const { builds, stats, loading, error } = useLiveBuilds(50);
+  const {
+    builds,
+    running: inProgress,
+    stats,
+    loading,
+    error,
+  } = useLiveBuilds(50);
   const navigate = useNavigate();
-  const inProgress = builds.filter((b) => b.status === "in_progress");
   const recent = builds
     .filter((b) => b.status !== "in_progress")
     .slice(0, RECENT);
@@ -148,7 +166,7 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-6">
-      {stats && <StatCards stats={stats} />}
+      {stats && <StatCards stats={stats} running={inProgress.length} />}
 
       <section className="space-y-3">
         <div className="flex items-center gap-2">

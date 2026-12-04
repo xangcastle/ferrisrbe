@@ -1,0 +1,54 @@
+module(
+    name = "criu",
+    version = "0.0.0",
+)
+
+bazel_dep(name = "aspect_bazel_lib", version = "2.22.5")
+bazel_dep(name = "libnl", version = "3.7.0")
+bazel_dep(name = "libuuid", version = "2.42.4")
+bazel_dep(name = "llvm", version = "0.8.24")
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "protobuf", version = "32.1", repo_name = "com_google_protobuf")
+bazel_dep(name = "rules_cc", version = "0.2.25")
+bazel_dep(name = "rules_perl", version = "2.1.0")
+
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+http_archive(
+    name = "protobuf_c",
+    build_file = "//bzl:protobuf_c.BUILD",
+    patch_args = ["-p1"],
+    patches = ["//bzl:protobuf_c_label.patch"],
+    sha256 = "e2c86271873a79c92b58fef7ebf8de1aa0df4738347a8bd5d4e65a80a16d0d24",
+    strip_prefix = "protobuf-c-1.5.2",
+    url = "https://github.com/protobuf-c/protobuf-c/releases/download/v1.5.2/protobuf-c-1.5.2.tar.gz",
+)
+
+http_archive(
+    name = "libnet",
+    build_file = "//bzl:libnet.BUILD",
+    sha256 = "ad1e2dd9b500c58ee462acd839d0a0ea9a2b9248a1287840bc601e774fb6b28f",
+    strip_prefix = "libnet-1.3",
+    url = "https://github.com/libnet/libnet/releases/download/v1.3/libnet-1.3.tar.gz",
+)
+
+deb_package = use_repo_rule("//bzl:deb.bzl", "deb_package")
+
+deb_package(
+    name = "libcap_dev_linux_arm64",
+    build_file_content = """load("@rules_cc//cc:defs.bzl", "cc_library")
+
+cc_library(
+    name = "libcap",
+    srcs = glob(["usr/lib/*/libcap.a"]),
+    hdrs = ["usr/include/sys/capability.h"],
+    strip_include_prefix = "usr/include",
+    visibility = ["//visibility:public"],
+)
+""",
+    sha256 = "02a0ec958b57b00d391da3e8fde468ce5d8d2cf1e8c438b7eb09eead4367072d",
+    urls = [
+        "https://deb.debian.org/debian/pool/main/libc/libcap2/libcap-dev_2.66-4+deb12u3+b1_arm64.deb",
+        "https://snapshot.debian.org/archive/debian/20260508T142210Z/pool/main/libc/libcap2/libcap-dev_2.66-4%2Bdeb12u3%2Bb1_arm64.deb",
+    ],
+)

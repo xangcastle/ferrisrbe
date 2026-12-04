@@ -1,0 +1,659 @@
+load("@aspect_bazel_lib//lib:transitions.bzl", "platform_transition_binary")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
+load("//bzl:criu.bzl", "ARCH", "COPTS", "DEFINES", "NO_FORTIFY", "TARGET", "compel_blob", "iquote", "isystem", "package_dir", "stage")
+load("//bzl:vendor.bzl", "COMPEL_SO_VERSION", "CRIU_GITID", "CRIU_VERSION", "SOURCE_DATE_EPOCH")
+
+package(default_visibility = ["//visibility:private"])
+
+genrule(
+    name = "criu_version_h",
+    outs = ["gen/criu/include/version.h"],
+    cmd = "\n".join([
+        "IFS=. read -r major minor sublevel _ <<< '%s'" % CRIU_VERSION,
+        "{",
+        "  echo '#ifndef __CR_VERSION_H__'",
+        "  echo '#define __CR_VERSION_H__'",
+        "  echo '#define CRIU_VERSION \"%s\"'" % CRIU_VERSION,
+        "  echo \"#define CRIU_VERSION_MAJOR $$major\"",
+        "  echo \"#define CRIU_VERSION_MINOR $$minor\"",
+        "  [ -z \"$$sublevel\" ] || echo \"#define CRIU_VERSION_SUBLEVEL $$sublevel\"",
+        "  echo '#define CRIU_GITID \"%s\"'" % CRIU_GITID,
+        "  echo '#endif'",
+        "} > $@",
+    ]),
+)
+
+genrule(
+    name = "compel_version_h",
+    outs = ["compel/include/version.h"],
+    cmd = "\n".join([
+        "IFS=. read -r major minor sublevel <<< '%s'" % COMPEL_SO_VERSION,
+        "{",
+        "  echo '#ifndef COMPEL_SO_VERSION_H__'",
+        "  echo '#define COMPEL_SO_VERSION_H__'",
+        "  echo '#define COMPEL_SO_VERSION \"%s\"'" % COMPEL_SO_VERSION,
+        "  echo \"#define COMPEL_SO_VERSION_MAJOR $$major\"",
+        "  echo \"#define COMPEL_SO_VERSION_MINOR $$minor\"",
+        "  echo \"#define COMPEL_SO_VERSION_SUBLEVEL $$sublevel\"",
+        "  echo '#endif'",
+        "} > $@",
+    ]),
+)
+
+genrule(
+    name = "config_h",
+    outs = ["include/common/config.h"],
+    cmd = "\n".join([
+        "{",
+        "  echo '#ifndef __CR_CONFIG_H__'",
+        "  echo '#define __CR_CONFIG_H__'",
+        "  echo '#define CONFIG_HAS_TCP_REPAIR'",
+        "  echo '#define CONFIG_HAS_TCP_REPAIR_WINDOW'",
+        "  echo '#define CONFIG_HAS_MEMFD_CREATE'",
+        "  echo '#define CONFIG_HAS_OPENAT2'",
+        "  echo '#endif'",
+        "} > $@",
+    ]),
+)
+
+genrule(
+    name = "compel_syscalls",
+    srcs = [
+        "compel/arch/%s/plugins/std/syscalls/gen-syscalls.pl" % ARCH,
+        "compel/arch/%s/plugins/std/syscalls/syscall.def" % ARCH,
+    ],
+    outs = [
+        "compel/plugins/include/uapi/std/syscall-codes.h",
+        "compel/plugins/include/uapi/std/syscall.h",
+        "compel/arch/%s/plugins/std/syscalls/syscalls.S" % ARCH,
+    ],
+    cmd = " ".join([
+        "$(PERL) $(location compel/arch/%s/plugins/std/syscalls/gen-syscalls.pl)" % ARCH,
+        "$(location compel/arch/%s/plugins/std/syscalls/syscall.def)" % ARCH,
+        "$(location compel/plugins/include/uapi/std/syscall-codes.h)",
+        "$(location compel/plugins/include/uapi/std/syscall.h)",
+        "$(location compel/arch/%s/plugins/std/syscalls/syscalls.S)" % ARCH,
+        "std/syscalls/syscall-common.S",
+        "compel/plugins/include/uapi/std/syscall-types.h",
+        "64",
+    ]),
+    toolchains = ["@rules_perl//perl:current_exec_toolchain"],
+)
+
+genrule(
+    name = "protobuf_desc_gen_h",
+    srcs = [
+        "criu/include/protobuf-desc.h",
+        "scripts/protobuf-gen.sh",
+    ],
+    outs = ["gen/criu/protobuf-desc-gen.h"],
+    cmd = "(cd %s && bash scripts/protobuf-gen.sh) > $@" % package_dir(),
+)
+
+PROTOS = glob(["images/*.proto"])
+
+PB_C_SRCS = [p[:-len(".proto")] + ".pb-c.c" for p in PROTOS] + ["images/google/protobuf/descriptor.pb-c.c"]
+
+PB_C_HDRS = [p[:-len(".proto")] + ".pb-c.h" for p in PROTOS] + ["images/google/protobuf/descriptor.pb-c.h"]
+
+genrule(
+    name = "images_pb_c",
+    srcs = PROTOS + ["@com_google_protobuf//:descriptor_proto_srcs"],
+    outs = PB_C_SRCS + PB_C_HDRS,
+    cmd = " ".join([
+        "descriptor=$(location @com_google_protobuf//:descriptor_proto_srcs);",
+        "$(location @com_google_protobuf//:protoc)",
+        "--plugin=protoc-gen-c=$(location @protobuf_c//:protoc-gen-c)",
+        "--proto_path=%s/images" % package_dir(),
+        "--proto_path=$${descriptor%/google/protobuf/descriptor.proto}",
+        "--c_out=$(RULEDIR)/images",
+        " ".join(["$(location %s)" % p for p in PROTOS]),
+        "$$descriptor",
+    ]),
+    tools = [
+        "@com_google_protobuf//:protoc",
+        "@protobuf_c//:protoc-gen-c",
+    ],
+)
+
+stage(
+    name = "common_asm",
+    srcs = glob(["include/common/arch/%s/asm/*.h" % ARCH]),
+    prefix = "include/common/asm",
+    strip = "include/common/arch/%s/asm" % ARCH,
+)
+
+stage(
+    name = "compel_asm",
+    srcs = glob(["compel/arch/%s/src/lib/include/**/*.h" % ARCH]),
+    prefix = "compel/include/asm",
+    strip = "compel/arch/%s/src/lib/include" % ARCH,
+)
+
+stage(
+    name = "plugins_std_asm",
+    srcs = ["compel/arch/%s/plugins/include/asm/syscall-types.h" % ARCH],
+    prefix = "compel/plugins/include/uapi/std/asm",
+    strip = "compel/arch/%s/plugins/include/asm" % ARCH,
+)
+
+stage(
+    name = "plugins_std_aux_h",
+    srcs = ["compel/arch/%s/plugins/std/syscalls/syscall-aux.h" % ARCH],
+    prefix = "compel/plugins/include/uapi/std",
+    strip = "compel/arch/%s/plugins/std/syscalls" % ARCH,
+)
+
+stage(
+    name = "plugins_std_aux_s",
+    srcs = ["compel/arch/%s/plugins/std/syscalls/syscall-aux.S" % ARCH],
+    prefix = "compel/plugins/include/uapi/std",
+    strip = "compel/arch/%s/plugins/std/syscalls" % ARCH,
+)
+
+stage(
+    name = "libnl3",
+    hdrs_from = ["@libnl//:nl"],
+    prefix = "deps/libnl3",
+    strip = "include",
+)
+
+stage(
+    name = "google_protobuf_c",
+    hdrs_from = ["@protobuf_c"],
+    prefix = "deps/google/protobuf-c",
+    strip = "protobuf-c",
+)
+
+COMMON_HDRS = glob(["include/common/**/*.h"]) + [
+    ":common_asm",
+    ":config_h",
+]
+
+PLUGINS_UAPI_HDRS = glob(["compel/plugins/include/uapi/**/*.h"]) + [
+    ":plugins_std_asm",
+    ":plugins_std_aux_h",
+    "compel/plugins/include/uapi/std/syscall-codes.h",
+    "compel/plugins/include/uapi/std/syscall.h",
+]
+
+COMPEL_UAPI_ASM_HDRS = glob(["compel/arch/%s/src/lib/include/uapi/asm/*.h" % ARCH])
+
+UAPI_VIEWS = [
+    (
+        "asm",
+        COMPEL_UAPI_ASM_HDRS,
+        "compel/arch/%s/src/lib/include/uapi/asm" % ARCH,
+    ),
+    ("plugins", PLUGINS_UAPI_HDRS, "compel/plugins/include/uapi"),
+    ("common", COMMON_HDRS, "include/common"),
+]
+
+[stage(
+    name = "uapi_%s%s" % (
+        prefix.replace("/", "_"),
+        name,
+    ),
+    srcs = srcs,
+    prefix = "compel/include/uapi/%s%s" % (prefix, name),
+    strip = strip,
+) for name, srcs, strip in UAPI_VIEWS for prefix in [
+    "",
+    "compel/",
+]]
+
+[stage(
+    name = "uapi_%splugins_aux_s" % prefix.replace("/", "_"),
+    srcs = [":plugins_std_aux_s"],
+    prefix = "compel/include/uapi/%splugins" % prefix,
+    strip = "compel/plugins/include/uapi",
+) for prefix in [
+    "",
+    "compel/",
+]]
+
+stage(
+    name = "uapi_compel",
+    srcs = glob(["compel/include/uapi/*.h"]),
+    prefix = "compel/include/uapi/compel",
+    strip = "compel/include/uapi",
+)
+
+cc_library(
+    name = "hdrs",
+    hdrs = COMMON_HDRS + PLUGINS_UAPI_HDRS + glob([
+        "include/*.h",
+        "include/linux/**/*.h",
+        "compel/include/*.h",
+        "compel/include/uapi/*.h",
+        "compel/arch/%s/**/*.h" % ARCH,
+        "compel/plugins/include/*.h",
+        "criu/include/**/*.h",
+        "criu/arch/%s/include/**/*.h" % ARCH,
+        "soccr/*.h",
+    ]) + [
+        ":compel_asm",
+        ":compel_version_h",
+        ":criu_version_h",
+        ":google_protobuf_c",
+        ":libnl3",
+        ":protobuf_desc_gen_h",
+        ":uapi_compel",
+    ] + ["uapi_%s%s" % (
+        prefix.replace("/", "_"),
+        name,
+    ) for name, _, _ in UAPI_VIEWS for prefix in [
+        "",
+        "compel/",
+    ]],
+)
+
+COMPEL_DEFINES = DEFINES + [
+    "NO_RELOCS",
+    'INCLUDEDIR=\\"/usr/include\\"',
+    'LIBEXECDIR=\\"/usr/libexec\\"',
+    'LIBDIR=\\"/usr/lib\\"',
+    'STATIC_LIB=\\"libcompel.a\\"',
+    'DYN_LIB=\\"libcompel.so.1\\"',
+]
+
+COMPEL_COPTS = COPTS + ["-fno-strict-aliasing"] + iquote(
+    "include",
+    "compel/arch/%s/src/lib/include" % ARCH,
+    "compel/include",
+) + isystem("compel/include/uapi")
+
+cc_binary(
+    name = "compel-host",
+    srcs = [
+        "compel/arch/%s/src/lib/handle-elf.c" % ARCH,
+        "compel/src/lib/handle-elf.c",
+        "compel/src/lib/log.c",
+        "compel/src/main.c",
+    ],
+    copts = COMPEL_COPTS,
+    local_defines = COMPEL_DEFINES,
+    deps = [":hdrs"],
+)
+
+cc_library(
+    name = "compel",
+    srcs = [
+        "compel/arch/%s/src/lib/cpu.c" % ARCH,
+        "compel/arch/%s/src/lib/infect.c" % ARCH,
+        "compel/src/lib/infect.c",
+        "compel/src/lib/infect-rpc.c",
+        "compel/src/lib/infect-util.c",
+        "compel/src/lib/log.c",
+        "compel/src/lib/ptrace.c",
+    ],
+    additional_compiler_inputs = glob(["include/common/*.c"]),
+    copts = COMPEL_COPTS,
+    local_defines = COMPEL_DEFINES,
+    target_compatible_with = TARGET,
+    deps = [":hdrs"],
+)
+
+PIE_COPTS = [
+    "-fpie",
+    "-fno-stack-protector",
+    "-mbranch-protection=none",
+]
+
+cc_library(
+    name = "compel_plugin_std",
+    srcs = [
+        "compel/plugins/std/fds.c",
+        "compel/plugins/std/infect.c",
+        "compel/plugins/std/log.c",
+        "compel/plugins/std/std.c",
+        "compel/plugins/std/string.c",
+    ],
+    additional_compiler_inputs = glob(["include/common/*.c"]),
+    copts = COPTS + NO_FORTIFY + PIE_COPTS + iquote(
+        "include",
+        "compel/include",
+        "compel/plugins/include",
+        "compel/arch/%s/plugins/include" % ARCH,
+        "compel/arch/%s/plugins/std/syscalls" % ARCH,
+    ) + isystem("compel/include/uapi"),
+    local_defines = DEFINES + ["CR_NOGLIBC"],
+    target_compatible_with = TARGET,
+    deps = [":hdrs"],
+)
+
+cc_library(
+    name = "compel_plugin_std_asm",
+    srcs = [
+        "compel/arch/%s/plugins/std/parasite-head.S" % ARCH,
+        "compel/arch/%s/plugins/std/syscalls/syscalls.S" % ARCH,
+    ],
+    additional_compiler_inputs = [
+        ":plugins_std_aux_s",
+        ":uapi_compel_plugins_aux_s",
+        ":uapi_plugins_aux_s",
+        "compel/arch/%s/plugins/std/syscalls/syscall-common.S" % ARCH,
+    ],
+    copts = COPTS + NO_FORTIFY + [
+        "-fpie",
+        "-nostdlib",
+        "-fomit-frame-pointer",
+        "-fno-stack-protector",
+    ] + iquote(
+        "include",
+        "compel/plugins/include",
+        "compel/arch/%s/plugins/include" % ARCH,
+        "compel/arch/%s/plugins" % ARCH,
+        "compel/arch/%s/plugins/std/syscalls" % ARCH,
+    ) + isystem("compel/include/uapi"),
+    local_defines = DEFINES + ["__ASSEMBLY__"],
+    target_compatible_with = TARGET,
+    deps = [":hdrs"],
+)
+
+cc_library(
+    name = "images",
+    srcs = PB_C_SRCS,
+    hdrs = PB_C_HDRS,
+    copts = COPTS + iquote(
+        "include",
+        "images",
+    ),
+    local_defines = DEFINES,
+    target_compatible_with = TARGET,
+    deps = [
+        ":hdrs",
+        "@protobuf_c",
+    ],
+)
+
+cc_library(
+    name = "soccr",
+    srcs = ["soccr/soccr.c"],
+    copts = COPTS + iquote("include"),
+    local_defines = DEFINES,
+    target_compatible_with = TARGET,
+    deps = [
+        ":hdrs",
+        "@libnet",
+    ],
+)
+
+CRIU_DEFINES = DEFINES + [
+    'SYSCONFDIR=\\"/etc\\"',
+    'GLOBAL_CONFIG_DIR=\\"/etc/criu/\\"',
+    'DEFAULT_CONFIG_FILENAME=\\"default.conf\\"',
+    'USER_CONFIG_DIR=\\".criu/\\"',
+]
+
+CRIU_COPTS = COPTS + ["-fno-strict-aliasing"] + iquote(
+    "include",
+    "criu/include",
+    "gen/criu/include",
+    "images",
+    "criu/arch/%s/include" % ARCH,
+    ".",
+    "gen/criu",
+) + isystem(
+    "compel/include/uapi",
+    "deps",
+)
+
+CRIU_DEPS = [
+    ":hdrs",
+    ":images",
+    "@libcap_dev_linux_arm64//:libcap",
+    "@libnl//:nl",
+    "@protobuf_c",
+]
+
+CRIU_PIE_COPTS = CRIU_COPTS + PIE_COPTS + [
+    "-ffreestanding",
+    "-nostdlib",
+    "-fomit-frame-pointer",
+]
+
+cc_library(
+    name = "criu_pie_util",
+    srcs = [
+        "criu/pie/util.c",
+        "criu/pie/util-vdso.c",
+    ],
+    copts = CRIU_PIE_COPTS,
+    local_defines = CRIU_DEFINES + ["CR_NOGLIBC"],
+    target_compatible_with = TARGET,
+    deps = CRIU_DEPS,
+)
+
+cc_library(
+    name = "criu_parasite",
+    srcs = ["criu/pie/parasite.c"],
+    copts = CRIU_PIE_COPTS + NO_FORTIFY,
+    local_defines = CRIU_DEFINES + ["CR_NOGLIBC"],
+    target_compatible_with = TARGET,
+    deps = CRIU_DEPS,
+)
+
+cc_library(
+    name = "criu_restorer",
+    srcs = [
+        "criu/arch/%s/restorer.c" % ARCH,
+        "criu/arch/%s/vdso-pie.c" % ARCH,
+        "criu/pie/parasite-vdso.c",
+        "criu/pie/restorer.c",
+    ],
+    copts = CRIU_PIE_COPTS + NO_FORTIFY,
+    local_defines = CRIU_DEFINES + ["CR_NOGLIBC"],
+    target_compatible_with = TARGET,
+    deps = CRIU_DEPS,
+)
+
+cc_library(
+    name = "criu_restorer_asm",
+    srcs = ["criu/arch/%s/intraprocedure.S" % ARCH],
+    copts = CRIU_PIE_COPTS,
+    local_defines = CRIU_DEFINES + [
+        "CR_NOGLIBC",
+        "__ASSEMBLY__",
+    ],
+    target_compatible_with = TARGET,
+    deps = CRIU_DEPS,
+)
+
+PIE_ARCHIVES = [
+    ":criu_pie_util",
+    ":compel_plugin_std",
+    ":compel_plugin_std_asm",
+]
+
+compel_blob(
+    name = "parasite_blob",
+    out = "gen/criu/pie/parasite-blob.h",
+    archives = PIE_ARCHIVES,
+    lds = "compel/arch/%s/scripts/compel-pack.lds.S" % ARCH,
+    objects = [":criu_parasite"],
+    target_compatible_with = TARGET,
+)
+
+compel_blob(
+    name = "restorer_blob",
+    out = "gen/criu/pie/restorer-blob.h",
+    archives = PIE_ARCHIVES,
+    lds = "compel/arch/%s/scripts/compel-pack.lds.S" % ARCH,
+    objects = [
+        ":criu_restorer",
+        ":criu_restorer_asm",
+    ],
+    target_compatible_with = TARGET,
+)
+
+cc_library(
+    name = "kerndat",
+    srcs = ["criu/kerndat.c"],
+    copts = CRIU_COPTS,
+    local_defines = CRIU_DEFINES + [
+        "KDAT_MAGIC_2=%d" % SOURCE_DATE_EPOCH,
+        'KDAT_RUNDIR=\\"/run\\"',
+    ],
+    target_compatible_with = TARGET,
+    deps = CRIU_DEPS,
+)
+
+cc_library(
+    name = "criu_asm",
+    srcs = ["criu/arch/%s/bitops.S" % ARCH],
+    copts = CRIU_COPTS,
+    local_defines = CRIU_DEFINES + ["__ASSEMBLY__"],
+    target_compatible_with = TARGET,
+    deps = CRIU_DEPS,
+)
+
+cc_library(
+    name = "blobs",
+    hdrs = [
+        ":parasite_blob",
+        ":restorer_blob",
+    ],
+)
+
+CRIU_SRCS = ["criu/%s" % f for f in [
+    "action-scripts.c",
+    "aio.c",
+    "apparmor.c",
+    "asyncd.c",
+    "autofs.c",
+    "bfd.c",
+    "bitmap.c",
+    "cgroup-props.c",
+    "cgroup.c",
+    "clone-noasan.c",
+    "config.c",
+    "cr-check.c",
+    "cr-dedup.c",
+    "cr-dump.c",
+    "cr-errno.c",
+    "cr-restore.c",
+    "cr-service.c",
+    "crtools.c",
+    "eventfd.c",
+    "eventpoll.c",
+    "external.c",
+    "fault-injection.c",
+    "fdstore.c",
+    "fifo.c",
+    "file-ids.c",
+    "file-lock.c",
+    "files-ext.c",
+    "files-reg.c",
+    "files.c",
+    "filesystems.c",
+    "fsnotify.c",
+    "hugetlb.c",
+    "image-desc.c",
+    "image.c",
+    "img-streamer.c",
+    "ipc_ns.c",
+    "irmap.c",
+    "kcmp-ids.c",
+    "libnetlink.c",
+    "log.c",
+    "lsm.c",
+    "mem.c",
+    "memfd.c",
+    "mount-v2.c",
+    "mount.c",
+    "namespaces.c",
+    "net.c",
+    "netfilter.c",
+    "page-pipe.c",
+    "page-xfer.c",
+    "pagemap-cache.c",
+    "pagemap.c",
+    "parasite-syscall.c",
+    "path.c",
+    "pidfd-store.c",
+    "pidfd.c",
+    "pie/util.c",
+    "pie/util-vdso.c",
+    "pipes.c",
+    "plugin-options.c",
+    "plugin.c",
+    "proc_parse.c",
+    "protobuf-desc.c",
+    "protobuf.c",
+    "pstree.c",
+    "rbtree.c",
+    "rst-malloc.c",
+    "seccomp.c",
+    "seize.c",
+    "servicefd.c",
+    "setproctitle.c",
+    "shmem.c",
+    "sigact.c",
+    "sigframe.c",
+    "signalfd.c",
+    "sk-inet.c",
+    "sk-netlink.c",
+    "sk-packet.c",
+    "sk-queue.c",
+    "sk-tcp.c",
+    "sk-unix.c",
+    "sockets.c",
+    "stats.c",
+    "string.c",
+    "sysctl.c",
+    "sysfs_parse.c",
+    "timens.c",
+    "timer.c",
+    "timerfd.c",
+    "tty.c",
+    "tun.c",
+    "uffd.c",
+    "util.c",
+    "uts_ns.c",
+    "vdso.c",
+]] + ["criu/arch/%s/%s" % (ARCH, f) for f in [
+    "cpu.c",
+    "crtools.c",
+    "gcs.c",
+    "sigframe.c",
+]]
+
+cc_binary(
+    name = "criu_bin",
+    srcs = CRIU_SRCS,
+    copts = CRIU_COPTS,
+    linkopts = [
+        "-ldl",
+        "-lpthread",
+        "-Wl,--wrap=nla_parse,--wrap=nlmsg_parse",
+        "-rdynamic",
+    ],
+    local_defines = CRIU_DEFINES,
+    target_compatible_with = TARGET,
+    deps = CRIU_DEPS + [
+        ":blobs",
+        ":compel",
+        ":criu_asm",
+        ":kerndat",
+        ":soccr",
+        "@libnet",
+        "@libuuid//:uuid",
+    ],
+)
+
+platform(
+    name = "linux_arm64_glibc_2_35",
+    constraint_values = TARGET + [
+        "@llvm//constraints/kernel/linux:6.1",
+        "@platforms//cpu:arm64",
+        "@platforms//os:linux",
+    ],
+)
+
+platform_transition_binary(
+    name = "criu",
+    binary = ":criu_bin",
+    target_platform = ":linux_arm64_glibc_2_35",
+    visibility = ["//visibility:public"],
+)

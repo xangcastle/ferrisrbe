@@ -1,7 +1,8 @@
 load("@aspect_bazel_lib//lib:copy_to_directory.bzl", "copy_to_directory")
-load("@npm//:defs.bzl", "npm_link_all_packages")
-load("@npm//ui:typescript/package_json.bzl", typescript_bin = "bin")
+load("@npm_rbe//:defs.bzl", "npm_link_all_packages")
+load("@npm_rbe//ui:typescript/package_json.bzl", typescript_bin = "bin")
 load("@rules_vite//:defs.bzl", "vite_build", "vite_run")
+load(":package_dir.bzl", "runfiles_package_dir")
 
 npm_link_all_packages(name = "node_modules")
 
@@ -21,24 +22,25 @@ vite_build(
     config = "vite.config.ts",
     inject_dir = "src/shadcn",
     inject_strip = "components/",
-    injected_srcs = ["@shadcn//:all_files"],
+    injected_srcs = ["@rbe_shadcn//:all_files"],
     node_modules = ":node_modules",
-    vite = ":node_modules/vite",
     visibility = ["//visibility:public"],
+    vite = ":node_modules/vite",
 )
 
 vite_run(
     name = "dev",
     inject_dir = "src/shadcn",
     node_modules = ":node_modules",
-    shared_srcs = ["@shadcn//:all_files"],
+    shared_srcs = ["@rbe_shadcn//:all_files"],
+    tags = ["manual"],
     vite_entry = "ui/node_modules/vite/bin/vite.js",
 )
 
 # tsc resolves src/shadcn/* where vite_build injects the components.
 copy_to_directory(
     name = "shadcn_tree",
-    srcs = ["@shadcn//:all_files"],
+    srcs = ["@rbe_shadcn//:all_files"],
     out = "src/shadcn",
     include_external_repositories = ["*"],
     replace_prefixes = {"components/": ""},
@@ -49,9 +51,8 @@ typescript_bin.tsc_test(
     args = [
         "--noEmit",
         "-p",
-        "tsconfig.json",
+        runfiles_package_dir() + "/tsconfig.json",
     ],
-    chdir = package_name(),
     data = SRCS + [
         "vite.config.ts",
         ":node_modules",

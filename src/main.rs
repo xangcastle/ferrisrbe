@@ -15,7 +15,7 @@ static UI_ASSETS: Dir<'static> = include_dir!("$RBE_UI_DIST");
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    rbe_server::types::init_global_base_instant();
+    rbe_core::types::init_global_base_instant();
 
     let subscriber = FmtSubscriber::builder()
         .with_env_filter(

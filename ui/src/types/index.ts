@@ -28,6 +28,8 @@ export interface BuildSummary {
 export interface Page<T> {
   items: T[];
   total: number;
+  /** A restarted server is still loading this history; it fills in shortly. */
+  loading?: boolean;
 }
 
 export interface BuildPage {
@@ -37,12 +39,16 @@ export interface BuildPage {
 }
 
 export interface GlobalStats {
+  since?: string | null;
   total_builds: number;
   in_progress_builds: number;
   successful_builds: number;
   failed_builds: number;
   interrupted_builds: number;
+  probe_builds?: number;
   total_actions: number;
+  executed_actions?: number;
+  cached_actions?: number;
   failed_actions: number;
 }
 

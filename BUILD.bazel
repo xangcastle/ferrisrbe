@@ -1,104 +1,17 @@
 load("@aspect_bazel_lib//lib:copy_directory.bzl", "copy_directory")
-load("@aspect_bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
-load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_doc", "rust_library", "rust_test")
+load("//ui:exec_filegroup.bzl", "exec_filegroup")
 
 exports_files([
     "clippy.toml",
     "rustfmt.toml",
 ])
 
-alias(
-    name = "format",
-    actual = "//tools/format",
-)
-
-cargo_build_script(
-    name = "build_script",
-    srcs = ["build.rs"],
-    build_script_env = {
-        "PROTOC": "$(execpath @com_google_protobuf//:protoc)",
-    },
-    data = [
-        "//proto:all_protos",
-        "@com_google_protobuf//:well_known_type_protos",
-    ],
-    tools = [
-        "@com_google_protobuf//:protoc",
-    ],
-    deps = [
-        "@crates//:tonic-build",
-    ],
-)
-
-rust_library(
-    name = "rbe_lib",
-    srcs = glob(
-        ["src/**/*.rs"],
-        exclude = [
-            "src/main.rs",
-            "src/bin/**/*.rs",
-        ],
-    ),
-    compile_data = [":build_script"],
-    crate_name = "rbe_server",
-    crate_root = "src/lib.rs",
-    edition = "2021",
-    proc_macro_deps = [
-        "@crates//:async-trait",
-    ],
-    visibility = ["//visibility:public"],
-    deps = [
-        ":build_script",
-        "@crates//:ahash",
-        "@crates//:anyhow",
-        "@crates//:async-stream",
-        "@crates//:axum",
-        "@crates//:bytes",
-        "@crates//:chrono",
-        "@crates//:crossbeam",
-        "@crates//:dashmap",
-        "@crates//:fastrand",
-        "@crates//:flate2",
-        "@crates//:futures",
-        "@crates//:hex",
-        "@crates//:include_dir",
-        "@crates//:jsonwebtoken",
-        "@crates//:libc",
-        "@crates//:mime_guess",
-        "@crates//:moka",
-        "@crates//:object_store",
-        "@crates//:once_cell",
-        "@crates//:parking_lot",
-        "@crates//:prometheus",
-        "@crates//:prost",
-        "@crates//:prost-types",
-        "@crates//:reqwest",
-        "@crates//:rmcp",
-        "@crates//:serde",
-        "@crates//:serde_bytes",
-        "@crates//:serde_json",
-        "@crates//:sha2",
-        "@crates//:sysinfo",
-        "@crates//:thiserror",
-        "@crates//:tokio",
-        "@crates//:tokio-stream",
-        "@crates//:tokio-util",
-        "@crates//:tonic",
-        "@crates//:tower",
-        "@crates//:tower-http",
-        "@crates//:tracing",
-        "@crates//:tracing-subscriber",
-        "@crates//:uuid",
-    ],
-)
-
-# The bundle is platform independent; pinning it to the host keeps the OCI
-# platform transitions from rebuilding it against a linux esbuild.
-platform_transition_filegroup(
-    name = "ui_dist_host",
+# The bundle is platform independent; building it for the exec platform keeps the OCI
+# platform transitions from rebuilding it, and esbuild matches the machine that runs it.
+exec_filegroup(
+    name = "ui_dist_exec",
     srcs = ["//ui:dist"],
-    target_platform = "@platforms//host",
 )
 
 # rules_rust symlinks compile_data that lives in another configuration's
@@ -106,12 +19,12 @@ platform_transition_filegroup(
 # this configuration's root.
 copy_directory(
     name = "ui_dist",
-    src = ":ui_dist_host",
+    src = ":ui_dist_exec",
     out = "ui_dist",
 )
 
 rust_binary(
-    name = "server",
+    name = "ferris-server",
     srcs = ["src/main.rs"],
     compile_data = [":ui_dist"],
     crate_root = "src/main.rs",
@@ -119,184 +32,246 @@ rust_binary(
     rustc_env = {
         "RBE_UI_DIST": "$(execpath :ui_dist)",
     },
+    stamp = 0,
     visibility = ["//visibility:public"],
     deps = [
-        ":rbe_lib",
-        "@crates//:include_dir",
-        "@crates//:tokio",
-        "@crates//:tracing",
-        "@crates//:tracing-subscriber",
+        "//crates/core",
+        "//crates/server",
+        "@rbe_crates//:include_dir",
+        "@rbe_crates//:tokio",
+        "@rbe_crates//:tracing",
+        "@rbe_crates//:tracing-subscriber",
     ],
 )
 
 rust_binary(
-    name = "worker",
+    name = "ferris-worker",
     srcs = glob(
         ["src/bin/**/*.rs"],
     ),
-    compile_data = [":build_script"],
     crate_root = "src/bin/worker.rs",
     edition = "2021",
     proc_macro_deps = [
-        "@crates//:async-trait",
+        "@rbe_crates//:async-trait",
     ],
+    stamp = 0,
     visibility = ["//visibility:public"],
     deps = [
-        ":build_script",
-        ":rbe_lib",
-        "@crates//:ahash",
-        "@crates//:anyhow",
-        "@crates//:bytes",
-        "@crates//:chrono",
-        "@crates//:crossbeam",
-        "@crates//:dashmap",
-        "@crates//:fastrand",
-        "@crates//:futures",
-        "@crates//:once_cell",
-        "@crates//:parking_lot",
-        "@crates//:prost",
-        "@crates//:prost-types",
-        "@crates//:serde",
-        "@crates//:serde_bytes",
-        "@crates//:serde_json",
-        "@crates//:sha2",
-        "@crates//:thiserror",
-        "@crates//:tokio",
-        "@crates//:tokio-stream",
-        "@crates//:tokio-util",
-        "@crates//:tonic",
-        "@crates//:tracing",
-        "@crates//:tracing-subscriber",
-        "@crates//:uuid",
+        "//crates/core",
+        "//crates/proto",
+        "//crates/storage",
+        "//crates/worker",
+        "@rbe_crates//:anyhow",
+        "@rbe_crates//:chrono",
+        "@rbe_crates//:fastrand",
+        "@rbe_crates//:tokio",
+        "@rbe_crates//:tokio-stream",
+        "@rbe_crates//:tonic",
+        "@rbe_crates//:tracing",
+        "@rbe_crates//:tracing-subscriber",
+        "@rbe_crates//:uuid",
     ],
 )
 
 # The cli target lives in src/cli/, not src/bin/: the worker target globs every
 # src/bin/*.rs into its own sources and would swallow this binary.
 rust_binary(
-    name = "cli",
+    name = "ferris-cli",
     srcs = glob(
         ["src/cli/**/*.rs"],
     ),
     crate_root = "src/cli/main.rs",
     edition = "2021",
+    stamp = 0,
     visibility = ["//visibility:public"],
     deps = [
-        "@crates//:anyhow",
-        "@crates//:axum",
-        "@crates//:base64",
-        "@crates//:fastrand",
-        "@crates//:reqwest",
-        "@crates//:serde",
-        "@crates//:serde_json",
-        "@crates//:sha2",
-        "@crates//:tokio",
+        ":tls_roots",
+        "@rbe_crates//:anyhow",
+        "@rbe_crates//:axum",
+        "@rbe_crates//:base64",
+        "@rbe_crates//:futures",
+        "@rbe_crates//:reqwest",
+        "@rbe_crates//:serde",
+        "@rbe_crates//:serde_json",
+        "@rbe_crates//:sha2",
+        "@rbe_crates//:tokio",
+        "@rbe_crates//:uuid",
     ],
+)
+
+rust_library(
+    name = "tls_roots",
+    srcs = ["src/tls_roots/lib.rs"],
+    crate_name = "rbe_tls_roots",
+    edition = "2021",
+    visibility = ["//visibility:public"],
+    deps = [
+        "@rbe_crates//:base64",
+        "@rbe_crates//:hex",
+        "@rbe_crates//:reqwest",
+        "@rbe_crates//:sha2",
+        "@rbe_crates//:webpki-root-certs",
+    ],
+)
+
+rust_test(
+    name = "tls_roots_test",
+    crate = ":tls_roots",
+    edition = "2021",
 )
 
 rust_test(
     name = "cli_test",
-    crate = ":cli",
+    crate = ":ferris-cli",
     edition = "2021",
     deps = [
-        "@crates//:tempfile",
+        "@rbe_crates//:tempfile",
+    ],
+)
+
+rust_binary(
+    name = "ferris-runner",
+    srcs = glob(["src/snapshot/**/*.rs"]),
+    crate_root = "src/snapshot/main.rs",
+    edition = "2021",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":tls_roots",
+        "//crates/core",
+        "//crates/proto",
+        "//crates/storage",
+        "@rbe_crates//:anyhow",
+        "@rbe_crates//:bytes",
+        "@rbe_crates//:chrono",
+        "@rbe_crates//:futures",
+        "@rbe_crates//:libc",
+        "@rbe_crates//:reqwest",
+        "@rbe_crates//:serde",
+        "@rbe_crates//:serde_json",
+        "@rbe_crates//:tokio",
+        "@rbe_crates//:tonic",
+        "@rbe_crates//:zstd",
     ],
 )
 
 rust_test(
-    name = "worker_test",
-    crate = ":worker",
+    name = "snapshot_test",
+    crate = ":ferris-runner",
     edition = "2021",
+    tags = ["rbe-privileged"],
+    deps = [
+        "@rbe_crates//:tempfile",
+    ],
+)
+
+rust_binary(
+    name = "ci",
+    srcs = glob(["src/ci/**/*.rs"]),
+    crate_root = "src/ci/main.rs",
+    edition = "2021",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":tls_roots",
+        "@rbe_crates//:anyhow",
+        "@rbe_crates//:futures",
+        "@rbe_crates//:reqwest",
+        "@rbe_crates//:serde",
+        "@rbe_crates//:serde_json",
+        "@rbe_crates//:tokio",
+        "@rbe_crates//:tracing",
+        "@rbe_crates//:tracing-subscriber",
+    ],
+)
+
+rust_test(
+    name = "ci_test",
+    crate = ":ci",
+    edition = "2021",
+    deps = ["@rbe_crates//:axum"],
+)
+
+rust_test(
+    name = "worker_test",
+    crate = ":ferris-worker",
+    edition = "2021",
+    deps = ["@rbe_crates//:tempfile"],
 )
 
 rust_test(
     name = "e2e_test",
     srcs = ["tests/e2e.rs"],
     data = [
-        ":server",
-        ":worker",
+        ":ferris-runner",
+        ":ferris-server",
+        ":ferris-worker",
     ],
     edition = "2021",
     env = {
-        "RBE_SERVER_BIN": "$(rootpath :server)",
-        "RBE_WORKER_BIN": "$(rootpath :worker)",
+        "RBE_SERVER_BIN": "$(rootpath :ferris-server)",
+        "RBE_SNAPSHOT_BIN": "$(rootpath :ferris-runner)",
+        "RBE_WORKER_BIN": "$(rootpath :ferris-worker)",
+        "RUST_COVERAGE_OBJECTS": "$(rootpath :ferris-server) $(rootpath :ferris-runner) $(rootpath :ferris-worker)",
     },
     tags = ["requires-network"],
     deps = [
-        ":rbe_lib",
-        "@crates//:futures",
-        "@crates//:hex",
-        "@crates//:prost",
-        "@crates//:prost-types",
-        "@crates//:sha2",
-        "@crates//:tempfile",
-        "@crates//:tokio",
-        "@crates//:tonic",
+        "//crates/bes",
+        "//crates/core",
+        "//crates/proto",
+        "//crates/server",
+        "//crates/storage",
+        "//crates/worker",
+        "@rbe_crates//:chrono",
+        "@rbe_crates//:futures",
+        "@rbe_crates//:hex",
+        "@rbe_crates//:libc",
+        "@rbe_crates//:prost",
+        "@rbe_crates//:prost-types",
+        "@rbe_crates//:rcgen",
+        "@rbe_crates//:serde_json",
+        "@rbe_crates//:sha2",
+        "@rbe_crates//:tempfile",
+        "@rbe_crates//:tokio",
+        "@rbe_crates//:tonic",
+        "@rbe_crates//:zstd",
     ],
 )
 
 rust_doc(
-    name = "rbe_lib_doc",
-    crate = ":rbe_lib",
+    name = "server_doc",
+    crate = "//crates/server",
     visibility = ["//visibility:public"],
-)
-
-rust_test(
-    name = "rbe_lib_test",
-    compile_data = glob(["src/**/testdata/**"]),
-    crate = ":rbe_lib",
-    edition = "2021",
-    proc_macro_deps = [
-        "@crates//:async-trait",
-    ],
-    deps = [
-        ":build_script",
-        "@crates//:ahash",
-        "@crates//:anyhow",
-        "@crates//:async-stream",
-        "@crates//:bytes",
-        "@crates//:chrono",
-        "@crates//:crossbeam",
-        "@crates//:dashmap",
-        "@crates//:fastrand",
-        "@crates//:flate2",
-        "@crates//:futures",
-        "@crates//:hex",
-        "@crates//:include_dir",
-        "@crates//:jsonwebtoken",
-        "@crates//:mime_guess",
-        "@crates//:moka",
-        "@crates//:once_cell",
-        "@crates//:parking_lot",
-        "@crates//:prometheus",
-        "@crates//:prost",
-        "@crates//:prost-types",
-        "@crates//:reqwest",
-        "@crates//:rmcp",
-        "@crates//:serde",
-        "@crates//:serde_bytes",
-        "@crates//:serde_json",
-        "@crates//:sha2",
-        "@crates//:sysinfo",
-        "@crates//:tempfile",
-        "@crates//:thiserror",
-        "@crates//:tokio",
-        "@crates//:tokio-stream",
-        "@crates//:tokio-util",
-        "@crates//:tonic",
-        "@crates//:tracing",
-        "@crates//:tracing-subscriber",
-        "@crates//:uuid",
-    ],
 )
 
 filegroup(
     name = "all",
     srcs = [
-        ":cli",
-        ":server",
-        ":worker",
+        ":ferris-cli",
+        ":ferris-server",
+        ":ferris-worker",
     ],
     visibility = ["//visibility:public"],
 )
 
+alias(
+    name = "criu",
+    actual = "@criu",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "cli",
+    actual = ":ferris-cli",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "server",
+    actual = ":ferris-server",
+    visibility = ["//visibility:public"],
+)
+
+alias(
+    name = "worker",
+    actual = ":ferris-worker",
+    visibility = ["//visibility:public"],
+)

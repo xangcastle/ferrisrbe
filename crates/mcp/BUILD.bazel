@@ -1,0 +1,37 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+rust_library(
+    name = "mcp",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "rbe_mcp",
+    edition = "2021",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//crates/bes",
+        "//crates/core",
+        "//crates/fleet",
+        "//crates/metrics",
+        "//crates/proxy",
+        "//crates/storage",
+        "//:tls_roots",
+        "@rbe_crates//:axum",
+        "@rbe_crates//:futures",
+        "@rbe_crates//:reqwest",
+        "@rbe_crates//:rmcp",
+        "@rbe_crates//:serde",
+        "@rbe_crates//:serde_json",
+        "@rbe_crates//:tracing",
+    ],
+)
+
+rust_test(
+    name = "mcp_test",
+    crate = ":mcp",
+    edition = "2021",
+    deps = [
+        "//crates/proto",
+        "@rbe_crates//:tempfile",
+        "@rbe_crates//:tokio",
+        "@rbe_crates//:tower",
+    ],
+)

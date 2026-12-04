@@ -1,0 +1,28 @@
+# The chart's values for run.sh, in kind and on EKS: the names steps.sh reaches (rbe-cache, rbe-cache-data) and the tokens its jobs read
+# from ferris-tokens. The server launches the producer on the node labeled ferris-e2e=producer and prefetches onto ferris-e2e=ci, with the
+# paths of steps.sh's builds. run.sh adds the bucket, the images and, on EKS, the service account eksctl made with the bucket's role.
+fullnameOverride: rbe-cache
+server:
+  cacheMaxSizeGB: 5
+  persistence:
+    size: 5Gi
+auth:
+  existingSecret: ferris-tokens
+runner:
+  image:
+    tag: latest
+  cacheDir: /e2e/cache
+snapshots:
+  enabled: true
+  origins: [https://git.e2e.test/foreign]
+  poolSize: 12G
+  scratchSizeLimit: 4Gi
+  env:
+    FERRIS_IDLE_GC_SECONDS: "2"
+  nodeSelector:
+    ferris-e2e: producer
+prefetch:
+  enabled: true
+  jobs: [e2e]
+  repo: https://git.e2e.test/foreign
+  nodeSelector: ferris-e2e=ci

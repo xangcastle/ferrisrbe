@@ -1,0 +1,4 @@
+FROM docker.io/library/ubuntu:22.04
+COPY criu /usr/local/bin/criu
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends curl ca-certificates python3 iptables >/dev/null && \
+    curl -fsSL -o /usr/local/bin/bazel https://github.com/bazelbuild/bazel/releases/download/8.8.2/bazel-8.8.2-linux-arm64 && chmod +x /usr/local/bin/bazel

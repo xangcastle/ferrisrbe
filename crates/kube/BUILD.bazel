@@ -1,0 +1,23 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+rust_library(
+    name = "kube",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "rbe_kube",
+    edition = "2021",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//crates/core",
+        "@rbe_crates//:anyhow",
+        "@rbe_crates//:reqwest",
+        "@rbe_crates//:serde_json",
+        "@rbe_crates//:tokio",
+    ],
+)
+
+rust_test(
+    name = "kube_test",
+    crate = ":kube",
+    edition = "2021",
+    deps = ["@rbe_crates//:tempfile"],
+)

@@ -42,6 +42,8 @@ export default function Targets() {
   const [status, setStatus] = useState("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [retry, setRetry] = useState(0);
   const navigate = useNavigate();
   const q = useDebounced(filter, 300);
 
@@ -51,6 +53,7 @@ export default function Targets() {
 
   useEffect(() => {
     let cancelled = false;
+    let again: ReturnType<typeof setTimeout> | undefined;
     async function load() {
       try {
         setLoading(true);
@@ -63,6 +66,9 @@ export default function Targets() {
         if (cancelled) return;
         setTargets(data.items);
         setTotal(data.total);
+        setHistoryLoading(Boolean(data.loading));
+        if (data.loading)
+          again = setTimeout(() => setRetry((n) => n + 1), 5000);
         setError(null);
       } catch (err) {
         if (cancelled) return;
@@ -74,8 +80,9 @@ export default function Targets() {
     load();
     return () => {
       cancelled = true;
+      clearTimeout(again);
     };
-  }, [page, q, status]);
+  }, [page, q, status, retry]);
 
   return (
     <div className="space-y-6">
@@ -107,6 +114,12 @@ export default function Targets() {
             className="lg:w-80"
           />
         </div>
+        {historyLoading && (
+          <p className="border-b px-6 py-2 text-xs text-muted-foreground">
+            The server restarted and is still loading the history; this list
+            fills in within a minute or two.
+          </p>
+        )}
         <CardContent className="px-0">
           {error ? (
             <p className="px-6 py-6 text-sm text-destructive">{error}</p>

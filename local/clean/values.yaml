@@ -1,0 +1,31 @@
+# The chart's values for e2e.sh: SeaweedFS as S3, the images kind loaded,
+# NodePorts so a build outlives the pod a port-forward would have picked, and
+# the server's worker autoscaler between one worker and three.
+server:
+  image:
+    repository: docker.io/ferrisrbe/server
+    pullPolicy: Never
+  cacheMaxSizeGB: 5
+  persistence:
+    size: 5Gi
+  service:
+    type: NodePort
+    grpcNodePort: 31094
+    httpNodePort: 31080
+worker:
+  image:
+    repository: docker.io/ferrisrbe/worker
+    pullPolicy: Never
+  autoscale:
+    enabled: true
+    minWorkers: 1
+    maxWorkers: 3
+    scaleDownSecs: 10
+s3:
+  bucket: ferris
+  prefix: ferris/
+  region: us-east-1
+  endpoint: http://seaweedfs:8333
+  allowHttp: true
+  virtualHostedStyle: false
+  existingSecret: ferris-s3

@@ -1,0 +1,36 @@
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("@rules_rust//rust:defs.bzl", "rust_library")
+
+cargo_build_script(
+    name = "build_script",
+    srcs = ["build.rs"],
+    build_script_env = {
+        "PROTOC": "$(execpath @com_google_protobuf//:protoc)",
+    },
+    data = [
+        "//crates/proto/proto:all_protos",
+        "@com_google_protobuf//:well_known_type_protos",
+    ],
+    edition = "2021",
+    tools = [
+        "@com_google_protobuf//:protoc",
+    ],
+    deps = [
+        "@rbe_crates//:tonic-build",
+    ],
+)
+
+rust_library(
+    name = "proto",
+    srcs = ["src/lib.rs"],
+    compile_data = [":build_script"],
+    crate_name = "rbe_proto",
+    edition = "2021",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":build_script",
+        "@rbe_crates//:prost",
+        "@rbe_crates//:prost-types",
+        "@rbe_crates//:tonic",
+    ],
+)

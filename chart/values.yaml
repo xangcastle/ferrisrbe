@@ -1,0 +1,145 @@
+# Every value is described in README.md. Nothing here names a host, a cloud
+# account or an identity provider: a release without S3 or OIDC values runs
+# with the cache on the replicas' disks and static tokens only.
+
+nameOverride: ""
+fullnameOverride: ""
+edition: pro
+
+server:
+  image:
+    repository: docker.io/xangcastle/ferris-server
+    tag: latest
+    pullPolicy: IfNotPresent
+  replicas: 2
+  cacheMaxSizeGB: 40
+  persistence:
+    size: 50Gi
+    storageClass: ""
+  logLevel: "info,rbe_server::server::byte_stream=warn,rbe_server::server::cas_service=warn,rbe_server::server::action_cache_service=warn,rbe_storage::cache=warn"
+  env: {}
+  extraEnv: []
+  envFrom: []
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  service:
+    type: ClusterIP
+    grpcNodePort: null
+    httpNodePort: null
+  imagePullSecrets: []
+  serviceAccount:
+    create: true
+    name: ""
+    annotations: {}
+
+worker:
+  enabled: true
+  image:
+    repository: docker.io/xangcastle/ferris-worker
+    tag: latest
+    pullPolicy: IfNotPresent
+  replicas: 1
+  maxConcurrent: 4
+  autoscale:
+    enabled: false
+    minWorkers: 0
+    maxWorkers: 5
+    slotsPerWorker: null
+    baseWorkers: null
+    scaleDownSecs: 180
+    burstScaleDownSecs: null
+    eks:
+      cluster: ""
+      nodegroup: ""
+      workersPerNode: 1
+  platform: "os=linux,arch=arm64"
+  network: "off"
+  workspace:
+    sizeLimit: ""
+  env: {}
+  extraEnv: []
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  imagePullSecrets: []
+
+s3:
+  bucket: ""
+  prefix: ""
+  region: ""
+  endpoint: ""
+  allowHttp: false
+  virtualHostedStyle: true
+  existingSecret: ""
+
+auth:
+  enabled: true
+  existingSecret: ""
+  oidc:
+    issuer: ""
+    uiClient: ""
+
+runner:
+  image:
+    repository: ""
+    tag: latest
+    pullPolicy: IfNotPresent
+  binary: /usr/local/bin/ferris-runner
+  cacheDir: ""
+  imagePullSecrets: []
+  tokenSecret:
+    name: ""
+    key: client
+
+snapshots:
+  enabled: false
+  origins: []
+  branch: main
+  maxJobs: 4
+  minBuilds: 0
+  minAgeSecs: 0
+  poolSize: 60G
+  scratchSizeLimit: 16Gi
+  cloneSuffix: ""
+  gitSecret: ""
+  env: {}
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+
+prefetch:
+  enabled: false
+  jobs: []
+  repo: ""
+  nodeSelector: ""
+  taint: ferris-generation
+  centralDir: /var/lib/ferris-central
+  env: {}
+  resources: {}
+  tolerations: []
+
+sandboxes:
+  enabled: false
+  max: 4
+  role: ""
+  defaultTtlSecs: null
+  maxTtlSecs: null
+  jobUser: podman
+  jobHome: /home/podman
+  command: []
+  tokenSecret:
+    name: ""
+    key: readonly
+  readinessProbe:
+    exec:
+      command: [test, -f, /scratch/sandbox-ready]
+    periodSeconds: 2
+    failureThreshold: 1
+  gitSecret: ""
+  env: {}
+  resources: {}
+  nodeSelector: {}
+  tolerations: []

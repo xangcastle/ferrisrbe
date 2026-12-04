@@ -1,0 +1,22 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: seaweedfs, namespace: ferris}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: seaweedfs}}
+  template:
+    metadata: {labels: {app: seaweedfs}}
+    spec:
+      containers:
+      - name: s3
+        image: docker.io/chrislusf/seaweedfs:latest
+        imagePullPolicy: Never
+        args: [server, -s3, -dir=/data]
+        readinessProbe: {tcpSocket: {port: 8333}, periodSeconds: 2}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: seaweedfs, namespace: ferris}
+spec:
+  selector: {app: seaweedfs}
+  ports: [{port: 8333}]

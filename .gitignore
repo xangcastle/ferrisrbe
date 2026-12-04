@@ -1,8 +1,2 @@
-.cache
-.idea
-.ijwb
-.bes
-node_modules
-ui/dist
-logs_*
-MODULE.bazel.lock
+/user.bazelrc
+/bazel-*

@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build-test-lint:
+    name: Build, test and lint
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Bazel
+        uses: bazelbuild/setup-bazelisk@v3
+
+      - name: Mount Bazel cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/bazel
+          key: ${{ runner.os }}-arm64-bazel-${{ hashFiles('MODULE.bazel.lock', 'ui/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-arm64-bazel-
+
+      - name: Allow unprivileged user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Test
+        run: bazel test --config=linux-arm64 //...
+
+      - name: Lint
+        run: bazel build --config=linux-arm64 --config=lint //...

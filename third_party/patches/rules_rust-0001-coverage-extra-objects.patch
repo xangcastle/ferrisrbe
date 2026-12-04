@@ -1,0 +1,122 @@
+--- a/util/collect_coverage/collect_coverage.rs
++++ b/util/collect_coverage/collect_coverage.rs
+@@ -49,9 +49,15 @@
+ }
+ 
+ fn find_test_binary(execroot: &Path, runfiles_dir: &Path) -> PathBuf {
++    find_runfile(execroot, runfiles_dir, &env::var("TEST_BINARY").unwrap())
++}
++
++/// Resolve a path relative to the test workspace in the runfiles, falling
++/// back to the configuration's bin directory.
++fn find_runfile(execroot: &Path, runfiles_dir: &Path, path: &str) -> PathBuf {
+     let test_binary = runfiles_dir
+         .join(env::var("TEST_WORKSPACE").unwrap())
+-        .join(env::var("TEST_BINARY").unwrap());
++        .join(path);
+ 
+     if !test_binary.exists() {
+         let configuration = runfiles_dir
+@@ -72,19 +78,42 @@
+                 path
+             });
+ 
+-        let test_binary = execroot
+-            .join(configuration)
+-            .join(env::var("TEST_BINARY").unwrap());
++        let test_binary = execroot.join(configuration).join(path);
+ 
+         debug_log!(
+-            "TEST_BINARY is not found in runfiles. Falling back to: {}",
++            "{} is not found in runfiles. Falling back to: {}",
++            path,
+             test_binary.display()
+         );
+ 
+         test_binary
+     } else {
+         test_binary
++    }
++}
++
++/// Point `SF:` records at the source tree when rustc compiled a copy of the
++/// file from `bazel-out/<configuration>/bin/` (rules_rust stages every source
++/// of a crate there when some of them are generated), so Bazel's lcov merger,
++/// which keeps only instrumented source files, does not drop them. A file
++/// that is generated for real maps to no source and the merger still drops it.
++fn source_paths(report: &str) -> String {
++    let mut out = String::with_capacity(report.len());
++    for line in report.split_inclusive('\n') {
++        let source = line
++            .strip_prefix("SF:bazel-out/")
++            .and_then(|rest| rest.split_once("/bin/"))
++            .map(|(_, path)| path.trim_end());
++        match source {
++            Some(path) => {
++                out.push_str("SF:");
++                out.push_str(path);
++                out.push('\n');
++            }
++            None => out.push_str(line),
++        }
+     }
++    out
+ }
+ 
+ /// Derive the Bazel output configuration bin directory from `COVERAGE_DIR`.
+@@ -152,6 +181,31 @@
+             test_binary
+         }
+     };
++    // Instrumented binaries the test runs as subprocesses: their profiles are
++    // merged with the test's, so llvm-cov needs their coverage maps too.
++    let extra_objects: Vec<PathBuf> = env::var("RUST_COVERAGE_OBJECTS")
++        .unwrap_or_default()
++        .split_whitespace()
++        .map(|path| match runfiles_dir {
++            Some(ref rd) => find_runfile(&execroot, rd, path),
++            None => {
++                let mut runfiles = test_binary.clone().into_os_string();
++                runfiles.push(".runfiles");
++                let in_runfiles = PathBuf::from(runfiles)
++                    .join(env::var("TEST_WORKSPACE").unwrap())
++                    .join(path);
++                if in_runfiles.exists() {
++                    in_runfiles
++                } else {
++                    execroot
++                        .join(config_bin_dir(&execroot, &coverage_dir))
++                        .join(path)
++                }
++            }
++        })
++        .collect();
++    debug_log!("Extra objects: {:#?}", extra_objects);
++
+     let profraw_files: Vec<PathBuf> = fs::read_dir(coverage_dir)
+         .unwrap()
+         .flatten()
+@@ -193,6 +247,7 @@
+         .arg("-ignore-filename-regex=/tmp/.+")
+         .arg(format!("-path-equivalence=.,{}", execroot.display()))
+         .arg(test_binary)
++        .args(extra_objects.iter().flat_map(|object| ["-object".as_ref(), object.as_os_str()]))
+         .stdout(process::Stdio::piped())
+         .stderr(process::Stdio::piped());
+ 
+@@ -220,11 +275,12 @@
+     let report_str = std::str::from_utf8(&output.stdout).expect("Failed to parse llvm-cov output");
+ 
+     debug_log!("Writing output to {}", coverage_output_file.display());
++    let report_str = report_str
++        .replace("#/proc/self/cwd/", "")
++        .replace(&execroot.display().to_string(), "");
+     fs::write(
+         coverage_output_file,
+-        report_str
+-            .replace("#/proc/self/cwd/", "")
+-            .replace(&execroot.display().to_string(), ""),
++        source_paths(&report_str),
+     )
+     .unwrap();
+ 

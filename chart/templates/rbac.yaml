@@ -1,0 +1,95 @@
+{{- $fullname := include "ferrisrbe.fullname" . -}}
+{{- with .Values.server.serviceAccount }}
+{{- if .create }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "ferrisrbe.serviceAccount" $ }}
+  labels:
+    {{- include "ferrisrbe.labels" $ | nindent 4 }}
+  {{- with .annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+---
+{{- end }}
+{{- end }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $fullname }}-leader
+  labels:
+    {{- include "ferrisrbe.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [{{ $fullname }}]
+    verbs: [get, update]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, patch]
+  {{- if and .Values.worker.enabled .Values.worker.autoscale.enabled }}
+  - apiGroups: [apps]
+    resources: [deployments/scale]
+    resourceNames: [{{ $fullname }}-worker]
+    verbs: [get, patch]
+  {{- end }}
+  {{- if .Values.sandboxes.enabled }}
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [create, delete]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  {{- end }}
+  {{- if or .Values.snapshots.enabled .Values.prefetch.enabled }}
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [create, list]
+  {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $fullname }}-leader
+  labels:
+    {{- include "ferrisrbe.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $fullname }}-leader
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "ferrisrbe.serviceAccount" . }}
+    namespace: {{ .Release.Namespace }}
+{{- if or .Values.prefetch.enabled (and .Values.worker.enabled .Values.worker.autoscale.enabled .Values.worker.autoscale.eks.nodegroup) }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ printf "%s-%s-nodes" .Release.Namespace $fullname }}
+  labels:
+    {{- include "ferrisrbe.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ printf "%s-%s-nodes" .Release.Namespace $fullname }}
+  labels:
+    {{- include "ferrisrbe.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ printf "%s-%s-nodes" .Release.Namespace $fullname }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "ferrisrbe.serviceAccount" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

@@ -1,4 +1,11 @@
-"""Plataformas personalizadas para FerrisRBE."""
+platform(
+    name = "linux_arm64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:arm64",
+    ],
+    visibility = ["//visibility:public"],
+)
 
 platform(
     name = "linux_amd64",
@@ -10,10 +17,8 @@ platform(
 )
 
 platform(
-    name = "linux_arm64",
-    constraint_values = [
-        "@platforms//os:linux",
-        "@platforms//cpu:aarch64",
-    ],
+    name = "linux_arm64_remote",
+    exec_properties = {"OSFamily": "linux"},
+    parents = [":linux_arm64"],
     visibility = ["//visibility:public"],
 )

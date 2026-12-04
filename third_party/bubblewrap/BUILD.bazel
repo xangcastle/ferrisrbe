@@ -1,0 +1,16 @@
+load("@aspect_bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
+
+exports_files(["bubblewrap.BUILD.bazel"])
+
+[
+    platform_transition_filegroup(
+        name = "bwrap.linux_" + arch,
+        srcs = ["@bubblewrap//:bwrap"],
+        target_platform = "//platforms:linux_" + arch,
+        visibility = ["//:__subpackages__"],
+    )
+    for arch in [
+        "amd64",
+        "arm64",
+    ]
+]

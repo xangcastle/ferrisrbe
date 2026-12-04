@@ -8,40 +8,34 @@
 //! environment, bounded by its timeout and cancellable by the server, and its
 //! outputs are uploaded back to the CAS whatever the exit code. The worker's
 //! container is the isolation boundary: any program, including system tools
-//! such as `/bin/bash`, may run. A lost stream is re-established with jittered
-//! exponential backoff (see [`resilient_connection`]).
+//! such as `/bin/bash`, may run. With `RBE_WORKER_SANDBOX=bwrap` each action
+//! also runs in a sandbox of its own (see [`process::Sandbox`]). A lost stream is re-established with jittered
+//! exponential backoff (see [`connection`]). What runs when the
+//! stream drops keeps running: the next registration reports it, so a new
+//! leader adopts it instead of running it again, and its results follow.
 
-use rbe_server::cas::backends::{DiskBackend, GrpcCasBackend};
-use rbe_server::cas::CasBackend;
-use rbe_server::execution::output_handler::{inline_output_threshold, max_capture_size};
-use rbe_server::grpc_credentials::BearerAuth;
-use rbe_server::types::DigestInfo;
-use rbe_server::worker::materializer::{MaterializedRoot, Materializer, MaterializerConfig};
-use rbe_server::worker::output_uploader::{OutputUploader, UploaderConfig};
-use rbe_server::worker::process::{self, Captured, ProcessSpec, Termination, DEFAULT_PATH};
+use rbe_core::exec_path::{self, ExecPathError};
+use rbe_core::grpc_credentials::{with_tls, BearerAuth};
+use rbe_core::output_limits::{inline_output_threshold, max_capture_size};
+use rbe_core::types::DigestInfo;
+use rbe_proto as proto;
+use rbe_storage::cas::backends::{DiskBackend, GrpcCasBackend};
+use rbe_storage::cas::{CasBackend, CasError};
+use rbe_worker::action_user::{self, ActionUser, ActionUsers};
+use rbe_worker::cgroup::{self, ActionCgroup, Delegation};
+use rbe_worker::materializer::{MaterializedRoot, Materializer, MaterializerConfig};
+use rbe_worker::output_uploader::{OutputUploader, UploaderConfig};
+use rbe_worker::process::{self, Captured, ProcessSpec, Termination, DEFAULT_PATH};
 
-use futures::stream::{FuturesUnordered, StreamExt};
 use std::collections::{HashMap, VecDeque};
-use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use tokio::signal::unix::{signal, Signal, SignalKind};
 use tokio::sync::{mpsc, oneshot};
 use tonic::transport::Channel;
 use tracing::{debug, error, info, warn};
-
-pub mod proto {
-    pub mod ferris {
-        pub mod rbe {
-            pub mod worker {
-                tonic::include_proto!("ferris.rbe.worker");
-            }
-        }
-    }
-}
 
 use proto::ferris::rbe::worker::worker_service_client::WorkerServiceClient;
 use proto::ferris::rbe::worker::{
@@ -52,17 +46,19 @@ use proto::ferris::rbe::worker::{
     WorkerMessage, WorkerRegistration,
 };
 
-mod resilient_connection;
+mod connection;
 
-use resilient_connection::{
-    ConfigLoader, ConnectionConfig, ConnectionEvent, ConnectionManager, ConnectionState,
-};
+use connection::{Connection, ConnectionConfig};
 
-/// The input counts of a materialized root as the server receives them.
-fn proto_input_stats(root: &MaterializedRoot) -> ProtoInputStats {
+/// The input counts of a materialized root as the server receives them,
+/// with the age of the blob cache that served them.
+fn proto_input_stats(root: &MaterializedRoot, cache_since: SystemTime) -> ProtoInputStats {
     ProtoInputStats {
         files: root.file_count as u64,
         bytes: root.input_bytes,
+        cached_files: root.cached_files as u64,
+        downloaded_bytes: root.bytes_downloaded,
+        cache_age_secs: cache_since.elapsed().map_or(0, |age| age.as_secs()),
         groups: root
             .input_groups
             .iter()
@@ -88,6 +84,9 @@ const DEFAULT_DRAIN_TIMEOUT: Duration = Duration::from_secs(90);
 /// Default of `RBE_WORKER_CACHE_MAX_GB`, the size budget of the local blob
 /// cache in GiB.
 const DEFAULT_CACHE_MAX_GB: u64 = 100;
+
+/// Default `RBE_WORKER_CGROUP_RESERVE_MB`.
+const DEFAULT_CGROUP_RESERVE_MB: u64 = 1024;
 
 /// Directory of the local blob cache under `WORKDIR`.
 const BLOB_CACHE_DIR: &str = "blob-cache";
@@ -126,21 +125,25 @@ struct ResilientWorkerConfig {
     /// `RBE_WORKER_NETWORK`: `on` (the default) or `off`, the network access
     /// of an action whose platform sets no `Network` property.
     network_by_default: bool,
+    /// `RBE_WORKER_SANDBOX`: `off` (the default) or `bwrap`, which runs every
+    /// action under the `bwrap` found on `PATH`.
+    sandbox: Option<PathBuf>,
+    /// `RBE_WORKER_CGROUPS`: `off` (the default), `auto` or `required`; see
+    /// [`cgroup`].
+    cgroups: cgroup::Mode,
+    /// `RBE_WORKER_CGROUP_RESERVE_MB`: memory of the container kept for the
+    /// worker itself, out of the actions' share.
+    cgroup_reserve_bytes: u64,
 }
 
 impl ResilientWorkerConfig {
     fn from_env() -> anyhow::Result<Self> {
-        let worker_id = std::env::var("WORKER_ID")
-            .ok()
-            .filter(|s| !s.is_empty())
+        let worker_id = rbe_core::env::non_empty("WORKER_ID")
             .or_else(|| std::env::var("HOSTNAME").ok())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| format!("worker-{}", uuid::Uuid::new_v4()));
 
-        let connection_config = ConfigLoader::load();
-        if std::env::var("RBE_PRINT_CONFIG_OPTIONS").is_ok() {
-            ConfigLoader::print_available_options();
-        }
+        let connection_config = ConnectionConfig::from_env();
 
         let auth = BearerAuth::from_env("RBE_WORKER_TOKEN")
             .map_err(|e| anyhow::anyhow!("RBE_WORKER_TOKEN: {e}"))?;
@@ -149,6 +152,21 @@ impl ResilientWorkerConfig {
             Ok("off") => false,
             Ok(other) => anyhow::bail!("RBE_WORKER_NETWORK must be on or off, not {other:?}"),
         };
+        let sandbox = match std::env::var("RBE_WORKER_SANDBOX").as_deref() {
+            Err(_) | Ok("off") => None,
+            Ok("bwrap") => Some(
+                find_on_path("bwrap")
+                    .ok_or_else(|| anyhow::anyhow!("RBE_WORKER_SANDBOX=bwrap: no bwrap on PATH"))?,
+            ),
+            Ok(other) => anyhow::bail!("RBE_WORKER_SANDBOX must be off or bwrap, not {other:?}"),
+        };
+
+        let cgroups = cgroup::Mode::parse(std::env::var("RBE_WORKER_CGROUPS").ok().as_deref())
+            .map_err(anyhow::Error::msg)?;
+        let cgroup_reserve_bytes = rbe_core::env::parsed_or::<u64>(
+            "RBE_WORKER_CGROUP_RESERVE_MB",
+            DEFAULT_CGROUP_RESERVE_MB,
+        ) << 20;
 
         Ok(Self {
             worker_id,
@@ -160,42 +178,164 @@ impl ResilientWorkerConfig {
             labels: std::env::var("WORKER_LABELS")
                 .map(|s| s.split(',').map(|s| s.to_string()).collect())
                 .unwrap_or_else(|_| host_labels(std::env::consts::OS, std::env::consts::ARCH)),
-            max_concurrent: std::env::var("MAX_CONCURRENT")
-                .ok()
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(4),
+            max_concurrent: rbe_core::env::parsed_or("MAX_CONCURRENT", 4),
             workdir: std::env::var("WORKDIR").unwrap_or_else(|_| "/workspace".to_string()),
             auth,
             connection_config,
-            drain_timeout: std::env::var("DRAIN_TIMEOUT_SECS")
-                .ok()
-                .and_then(|s| s.parse().ok())
+            drain_timeout: rbe_core::env::parsed("DRAIN_TIMEOUT_SECS")
                 .map(Duration::from_secs)
                 .unwrap_or(DEFAULT_DRAIN_TIMEOUT),
-            cache_max_gb: std::env::var("RBE_WORKER_CACHE_MAX_GB")
-                .ok()
-                .and_then(|s| s.parse().ok())
-                .unwrap_or(DEFAULT_CACHE_MAX_GB),
+            cache_max_gb: rbe_core::env::parsed_or("RBE_WORKER_CACHE_MAX_GB", DEFAULT_CACHE_MAX_GB),
             network_by_default,
+            sandbox,
+            cgroups,
+            cgroup_reserve_bytes,
         })
+    }
+}
+
+/// The first file named `name` in a directory of the worker's `PATH`, as an
+/// absolute path: an action's command runs from its own working directory.
+fn find_on_path(name: &str) -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|dir| dir.join(name))
+        .find(|path| path.is_file())
+        .and_then(|path| path.canonicalize().ok())
+}
+
+/// Runs `/bin/true` in the sandbox, with and without network, so a worker
+/// that cannot sandbox fails at startup instead of failing every action.
+async fn check_sandbox(bwrap: &Path, workdir: &Path, user: Option<u32>) -> anyhow::Result<()> {
+    let dir = workdir.join("sandbox-check");
+    tokio::fs::create_dir_all(dir.join(".tmp")).await?;
+    if let Some(user) = user {
+        action_user::hand_over(&dir, user)?;
+    }
+    for isolate_network in [false, true] {
+        let spec = ProcessSpec {
+            program: "/bin/true".to_string(),
+            args: Vec::new(),
+            env: vec![("PATH".to_string(), DEFAULT_PATH.to_string())],
+            working_dir: dir.clone(),
+            timeout: Duration::from_secs(30),
+            isolate_network,
+            sandbox: Some(process::Sandbox {
+                bwrap: bwrap.to_path_buf(),
+                writable: dir.clone(),
+                tmp: dir.join(".tmp"),
+                user,
+            }),
+            stdout_path: dir.with_extension("stdout"),
+            stderr_path: dir.with_extension("stderr"),
+            capture_limit: 64 * 1024,
+            cgroup_procs: None,
+        };
+        let outcome = process::run(spec, std::future::pending()).await?;
+        if outcome.exit_code() != 0 {
+            let stderr = outcome.stderr.read().await.unwrap_or_default();
+            anyhow::bail!(
+                "{} cannot sandbox an action (network isolated: {isolate_network}): {}",
+                bwrap.display(),
+                String::from_utf8_lossy(&stderr).trim()
+            );
+        }
+    }
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    for stream in ["stdout", "stderr"] {
+        let _ = tokio::fs::remove_file(dir.with_extension(stream)).await;
+    }
+    Ok(())
+}
+
+/// The assignments this worker started and has not reported yet, kept
+/// across connections: they keep running when the stream drops, the next
+/// registration lists them for the leader to adopt, and their results go up
+/// the next stream.
+struct Executions {
+    started: HashMap<String, WorkAssignment>,
+    cancels: HashMap<String, oneshot::Sender<()>>,
+    results_tx: mpsc::UnboundedSender<ProtoExecutionResult>,
+    results_rx: mpsc::UnboundedReceiver<ProtoExecutionResult>,
+    /// Results that finished while no stream could take them.
+    unsent: Vec<ProtoExecutionResult>,
+}
+
+impl Executions {
+    fn new() -> Self {
+        let (results_tx, results_rx) = mpsc::unbounded_channel();
+        Self {
+            started: HashMap::new(),
+            cancels: HashMap::new(),
+            results_tx,
+            results_rx,
+            unsent: Vec::new(),
+        }
+    }
+
+    fn start(&mut self, worker: &Arc<ResilientRbeWorker>, assignment: WorkAssignment) {
+        let (cancel_tx, cancel_rx) = oneshot::channel();
+        self.cancels
+            .insert(assignment.execution_id.clone(), cancel_tx);
+        self.started
+            .insert(assignment.execution_id.clone(), assignment.clone());
+        let worker = worker.clone();
+        let results = self.results_tx.clone();
+        tokio::spawn(async move {
+            let _ = results.send(worker.execute_assignment(assignment, cancel_rx).await);
+        });
+    }
+
+    fn cancel(&mut self, execution_id: &str) {
+        match self.cancels.remove(execution_id) {
+            Some(cancel) => {
+                let _ = cancel.send(());
+            }
+            None => debug!("Cancel for {} matches no running assignment", execution_id),
+        }
+    }
+
+    /// Marks `execution_id` reported to the leader.
+    fn reported(&mut self, execution_id: &str) {
+        self.started.remove(execution_id);
+        self.cancels.remove(execution_id);
     }
 }
 
 struct ResilientRbeWorker {
     config: ResilientWorkerConfig,
-    connection_manager: Arc<ConnectionManager>,
+    connection: Arc<Connection>,
     materializer: Arc<Materializer>,
     output_uploader: Arc<OutputUploader>,
     /// Set on SIGTERM; heartbeats then report `DRAINING`.
     draining: Arc<AtomicBool>,
+    /// The actions' cgroups, when `RBE_WORKER_CGROUPS` set them up.
+    cgroups: Option<Arc<Delegation>>,
+    /// The uids of the running sandboxed actions, when the worker is root.
+    action_users: Option<ActionUsers>,
+    /// When the blob cache directory was created: a worker restarted in
+    /// the same pod keeps the cache it had.
+    cache_since: SystemTime,
+}
+
+/// When `dir` was created, or now if it does not exist yet or the file
+/// system does not record it.
+fn created_or_now(dir: &Path) -> SystemTime {
+    std::fs::metadata(dir)
+        .and_then(|metadata| metadata.created())
+        .unwrap_or_else(|_| SystemTime::now())
 }
 
 impl ResilientRbeWorker {
-    async fn new(config: ResilientWorkerConfig) -> anyhow::Result<Self> {
-        let connection_manager = Arc::new(ConnectionManager::new(config.connection_config.clone()));
+    async fn new(
+        config: ResilientWorkerConfig,
+        cgroups: Option<Arc<Delegation>>,
+        action_users: Option<ActionUsers>,
+    ) -> anyhow::Result<Self> {
+        let connection = Arc::new(Connection::new(config.connection_config.clone()));
 
         let workdir = PathBuf::from(&config.workdir);
         remove_legacy_cache(workdir.join(LEGACY_CACHE_DIR));
+        let cache_since = created_or_now(&workdir.join(BLOB_CACHE_DIR));
         let blob_cache = Arc::new(
             DiskBackend::with_max_size(workdir.join(BLOB_CACHE_DIR), config.cache_max_gb)
                 .await?
@@ -214,27 +354,20 @@ impl ResilientRbeWorker {
 
         Ok(Self {
             config,
-            connection_manager,
+            connection,
             materializer,
             output_uploader,
             draining: Arc::new(AtomicBool::new(false)),
+            cgroups,
+            action_users,
+            cache_since,
         })
     }
 
     /// Serves the scheduler until `max_reconnect_attempts` consecutive
     /// connections fail, or until a SIGTERM drains it.
-    async fn run(&mut self) -> anyhow::Result<()> {
+    async fn run(self: &Arc<Self>) -> anyhow::Result<()> {
         let mut sigterm = signal(SignalKind::terminate())?;
-        info!("╔═══════════════════════════════════════════════════════════╗");
-        info!("║     Resilient RBE Worker - Enterprise Connection Mgmt     ║");
-        info!("╠═══════════════════════════════════════════════════════════╣");
-        info!("║  Features:                                                ║");
-        info!("║    ✓ Adaptive keepalive (network-aware)                   ║");
-        info!("║    ✓ Auto environment detection                           ║");
-        info!("║    ✓ Exponential backoff with jitter                      ║");
-        info!("║    ✓ Zero-downtime reconnection                           ║");
-        info!("╚═══════════════════════════════════════════════════════════╝");
-        info!("");
         info!("Worker ID: {}", self.config.worker_id);
         info!("Server: {}", self.config.server_endpoint);
         info!("CAS: {}", self.config.cas_endpoint);
@@ -247,50 +380,95 @@ impl ResilientRbeWorker {
             }
         );
 
-        let _event_monitor = self.start_event_monitor();
+        let mut executions = Executions::new();
+        let mut drain_deadline = None;
 
         loop {
-            match self.connect_and_work(&mut sigterm).await {
+            match self
+                .connect_and_work(&mut sigterm, &mut executions, &mut drain_deadline)
+                .await
+            {
                 Ok(_) => info!("Work loop completed normally"),
                 Err(e) => error!("Work loop error: {}", e),
             }
 
-            if self.draining.load(Ordering::Acquire) {
-                info!("Drained, shutting down");
-                return Ok(());
+            if let Some(deadline) = drain_deadline {
+                if executions.started.is_empty() {
+                    info!("Drained, shutting down");
+                    return Ok(());
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    warn!(
+                        "Drain timed out with {} running assignments; the server requeues them",
+                        executions.started.len()
+                    );
+                    return Ok(());
+                }
+                info!(
+                    "Stream lost while draining {} running assignments; reconnecting to report them",
+                    executions.started.len()
+                );
             }
 
-            if self.connection_manager.is_max_reconnect_exceeded().await {
-                error!("Max reconnection attempts exceeded, shutting down");
+            if self.connection.is_max_reconnect_exceeded() {
+                self.connection
+                    .record_failed("max reconnection attempts exceeded");
                 return Err(anyhow::anyhow!("Max reconnection attempts exceeded"));
             }
 
-            let delay = self.connection_manager.begin_reconnect_attempt().await;
+            let delay = self.connection.begin_reconnect_attempt();
+            let delay = drain_deadline.map_or(delay, |deadline| {
+                delay.min(deadline.saturating_duration_since(tokio::time::Instant::now()))
+            });
             info!("Reconnecting in {:?}...", delay);
-            tokio::time::sleep(delay).await;
+            tokio::select! {
+                () = tokio::time::sleep(delay) => {}
+                _ = sigterm.recv(), if drain_deadline.is_none() => {
+                    self.begin_drain(executions.started.len(), &mut drain_deadline);
+                    if executions.started.is_empty() {
+                        info!("SIGTERM while disconnected with nothing running, shutting down");
+                        return Ok(());
+                    }
+                }
+            }
         }
     }
 
-    /// One connection: opens the stream, registers, then serves assignments
-    /// until the stream ends or fails.
+    /// Starts draining: the worker reports `DRAINING` from now on, so the
+    /// server stops assigning to it, and keeps running what it holds until
+    /// `drain_timeout`.
+    fn begin_drain(&self, running: usize, drain_deadline: &mut Option<tokio::time::Instant>) {
+        info!(
+            "SIGTERM: draining {} running assignments for up to {:?}",
+            running, self.config.drain_timeout
+        );
+        self.draining.store(true, Ordering::Release);
+        *drain_deadline = Some(tokio::time::Instant::now() + self.config.drain_timeout);
+    }
+
+    /// One connection: opens the stream, registers with what `executions`
+    /// still runs, sends the results that waited for a stream, then serves
+    /// assignments until the stream ends or fails. Assignments received but
+    /// not started yet are dropped with the stream; the client resubmits them.
     ///
     /// On SIGTERM the worker reports `DRAINING`, so the server stops
     /// assigning to it, and keeps running what it holds. It disconnects once
     /// that is done or after `drain_timeout`; the server requeues whatever is
-    /// left when the stream drops.
-    async fn connect_and_work(&mut self, sigterm: &mut Signal) -> anyhow::Result<()> {
-        self.transition(ConnectionState::Connecting, "Starting connection")
-            .await;
+    /// left when the stream drops. `drain_deadline` outlives the connection:
+    /// a stream lost while draining (a server rollout) is reopened to report
+    /// what still runs, and a draining worker says so right after
+    /// registering.
+    async fn connect_and_work(
+        self: &Arc<Self>,
+        sigterm: &mut Signal,
+        executions: &mut Executions,
+        drain_deadline: &mut Option<tokio::time::Instant>,
+    ) -> anyhow::Result<()> {
+        self.connection.begin_connecting();
 
         let channel = self.create_channel().await.inspect_err(|e| {
             error!("Channel creation failed: {:?}", e);
         })?;
-
-        self.transition(
-            ConnectionState::Handshaking,
-            "Connected, starting handshake",
-        )
-        .await;
 
         let mut client =
             WorkerServiceClient::with_interceptor(channel.clone(), self.config.auth.clone());
@@ -298,100 +476,90 @@ impl ResilientRbeWorker {
         let outbound = tokio_stream::wrappers::ReceiverStream::new(rx);
         let mut inbound = client.stream_work(outbound).await?.into_inner();
 
-        tx.send(self.registration()).await?;
-        info!("Sent registration to server");
+        tx.send(self.registration(executions.started.values().cloned().collect()))
+            .await?;
+        info!(
+            "Sent registration to server with {} running assignments",
+            executions.started.len()
+        );
+        if drain_deadline.is_some() {
+            tx.send(self.heartbeat()).await?;
+        }
+        for result in std::mem::take(&mut executions.unsent) {
+            let execution_id = result.execution_id.clone();
+            tx.send(result_message(result)).await?;
+            executions.reported(&execution_id);
+        }
 
-        self.connection_manager.record_connected(channel).await;
+        self.connection.record_connected();
 
-        let heartbeat_handle = self.start_adaptive_heartbeat(tx.clone());
+        let heartbeat_handle = self.start_heartbeat(tx.clone());
         let metrics_handle = self.start_metrics_reporter();
-        let this = &*self;
+        let this = self;
         let capacity = this.config.max_concurrent.max(1);
-        let mut running: FuturesUnordered<Execution<'_>> = FuturesUnordered::new();
-        let mut cancels: HashMap<String, oneshot::Sender<()>> = HashMap::new();
         let mut pending: VecDeque<WorkAssignment> = VecDeque::new();
-        let mut drain_deadline: Option<tokio::time::Instant> = None;
 
         loop {
-            while running.len() < capacity {
+            while executions.started.len() < capacity {
                 let Some(assignment) = pending.pop_front() else {
                     break;
                 };
-                let (cancel_tx, cancel_rx) = oneshot::channel();
-                cancels.insert(assignment.execution_id.clone(), cancel_tx);
-                running.push(Box::pin(this.execute_assignment(assignment, cancel_rx)));
+                executions.start(this, assignment);
             }
 
             tokio::select! {
                 msg = inbound.message() => {
                     match msg {
                         Ok(Some(server_msg)) => match this.handle_server_message(server_msg) {
-                            Some(ServerEvent::Assignment(assignment)) => pending.push_back(assignment),
-                            Some(ServerEvent::Cancel(cancelled)) => match cancels.remove(&cancelled) {
-                                Some(cancel) => {
-                                    let _ = cancel.send(());
-                                }
-                                None => debug!("Cancel for {} matches no running assignment", cancelled),
-                            },
+                            Some(ServerEvent::Assignment(assignment)) => pending.push_back(*assignment),
+                            Some(ServerEvent::Cancel(cancelled)) => executions.cancel(&cancelled),
                             None => {}
                         },
                         Ok(None) => {
                             info!("Server closed connection gracefully");
-                            this.connection_manager
-                                .record_disconnected("Server closed connection".to_string())
-                                .await;
+                            this.connection
+                                .record_disconnected("Server closed connection");
                             break;
                         }
                         Err(e) => {
                             this.log_stream_error(&e);
-                            this.connection_manager
-                                .record_disconnected(format!("Receive error: {}", e))
-                                .await;
+                            this.connection
+                                .record_disconnected(&format!("Receive error: {}", e));
                             break;
                         }
                     }
                 }
 
-                Some(result) = running.next(), if !running.is_empty() => {
-                    cancels.remove(&result.execution_id);
-                    let result_msg = WorkerMessage {
-                        payload: Some(worker_message::Payload::Result(result)),
-                    };
-                    if tx.send(result_msg).await.is_err() {
-                        error!("Failed to send result to server");
+                Some(result) = executions.results_rx.recv() => {
+                    let execution_id = result.execution_id.clone();
+                    if let Err(unsent) = tx.send(result_message(result)).await {
+                        error!("Failed to send result to server; it goes up the next stream");
+                        if let Some(worker_message::Payload::Result(result)) = unsent.0.payload {
+                            executions.unsent.push(result);
+                        }
                         break;
                     }
+                    executions.reported(&execution_id);
                 }
 
                 _ = sigterm.recv(), if drain_deadline.is_none() => {
-                    info!(
-                        "SIGTERM: draining {} running and {} queued assignments for up to {:?}",
-                        running.len(),
-                        pending.len(),
-                        this.config.drain_timeout
-                    );
-                    this.draining.store(true, Ordering::Release);
-                    drain_deadline = Some(tokio::time::Instant::now() + this.config.drain_timeout);
+                    this.begin_drain(executions.started.len() + pending.len(), drain_deadline);
                     if tx.send(this.heartbeat()).await.is_err() {
                         break;
                     }
                 }
 
-                _ = sleep_until_deadline(drain_deadline), if drain_deadline.is_some() => {
+                _ = sleep_until_deadline(*drain_deadline), if drain_deadline.is_some() => {
                     warn!(
                         "Drain timed out with {} running and {} queued assignments; the server requeues them",
-                        running.len(),
+                        executions.started.len(),
                         pending.len()
                     );
                     break;
                 }
-
-                _ = tokio::time::sleep(STATS_INTERVAL) => {
-                    this.log_connection_stats().await;
-                }
             }
 
-            if drain_deadline.is_some() && running.is_empty() && pending.is_empty() {
+            if drain_deadline.is_some() && executions.started.is_empty() && pending.is_empty() {
                 break;
             }
         }
@@ -405,15 +573,7 @@ impl ResilientRbeWorker {
         Ok(())
     }
 
-    async fn transition(&self, state: ConnectionState, reason: &str) {
-        self.connection_manager
-            .state_machine()
-            .write()
-            .await
-            .transition_to(state, Some(reason.to_string()));
-    }
-
-    fn registration(&self) -> WorkerMessage {
+    fn registration(&self, running: Vec<WorkAssignment>) -> WorkerMessage {
         WorkerMessage {
             payload: Some(worker_message::Payload::Registration(WorkerRegistration {
                 worker_id: self.config.worker_id.clone(),
@@ -424,28 +584,22 @@ impl ResilientRbeWorker {
                     cpu_millicores: 2000,
                     max_concurrent: self.config.max_concurrent as i32,
                 }),
+                running,
             })),
         }
     }
 
-    /// Logs a receive error. HTTP/2 protocol errors also log the keepalive
-    /// settings, the most common cause of an intermediary resetting an idle
-    /// stream.
+    /// Logs a receive error. HTTP/2 protocol errors also log the heartbeat
+    /// period: an intermediary resets a stream idle for longer than its own
+    /// timeout.
     fn log_stream_error(&self, e: &tonic::Status) {
         error!("gRPC error receiving message: {}", e);
 
         let message = e.to_string();
         if message.contains("h2 protocol error") || message.contains("error reading a body") {
-            error!("HTTP/2 protocol error detected - this may indicate:");
-            error!("  1. Keepalive timeout mismatch between client and server");
-            error!("  2. Connection idle timeout exceeded");
-            error!("  3. Message size exceeding buffer limits");
             error!(
-                "Current keepalive config: interval={}s, timeout={}s",
-                self.config
-                    .connection_config
-                    .initial_keepalive_interval_secs,
-                self.config.connection_config.keepalive_timeout_secs
+                "HTTP/2 protocol error: an idle timeout below the {}s heartbeat or a message over the size limit",
+                self.config.connection_config.keepalive_interval_secs
             );
         }
     }
@@ -464,11 +618,12 @@ impl ResilientRbeWorker {
             .tcp_nodelay(true)
             .keep_alive_while_idle(true)
             .http2_adaptive_window(true);
+        let endpoint = with_tls(endpoint)?;
 
         info!(
-            "Channel configuration: keepalive={}s, timeout={}s, connect_timeout={}s",
-            config.initial_keepalive_interval_secs,
-            config.keepalive_timeout_secs,
+            "Channel configuration: heartbeat={}s, tcp_keepalive={}s, connect_timeout={}s",
+            config.keepalive_interval_secs,
+            config.tcp_keepalive_secs,
             config.connection_timeout_secs
         );
 
@@ -484,8 +639,6 @@ impl ResilientRbeWorker {
         }
     }
 
-    /// Sends a heartbeat every adaptive keepalive interval while the
-    /// connection is operational, until the stream's sender closes.
     /// A heartbeat carrying `DRAINING` once a SIGTERM arrived, `IDLE`
     /// otherwise (the server keeps its own slot accounting).
     fn heartbeat(&self) -> WorkerMessage {
@@ -495,19 +648,18 @@ impl ResilientRbeWorker {
         )
     }
 
-    fn start_adaptive_heartbeat(
-        &self,
-        tx: mpsc::Sender<WorkerMessage>,
-    ) -> tokio::task::AbortHandle {
-        let manager = self.connection_manager.clone();
+    /// Sends a heartbeat every `RBE_KEEPALIVE_INTERVAL_SECS` while the
+    /// connection is operational, until the stream's sender closes.
+    fn start_heartbeat(&self, tx: mpsc::Sender<WorkerMessage>) -> tokio::task::AbortHandle {
+        let connection = self.connection.clone();
         let worker_id = self.config.worker_id.clone();
         let draining = self.draining.clone();
 
         tokio::spawn(async move {
             loop {
-                tokio::time::sleep(manager.current_keepalive_interval().await).await;
+                tokio::time::sleep(connection.keepalive_interval()).await;
 
-                if !manager.is_operational().await {
+                if !connection.is_operational() {
                     continue;
                 }
 
@@ -520,60 +672,17 @@ impl ResilientRbeWorker {
         .abort_handle()
     }
 
-    /// Logs every [`ConnectionEvent`] for the lifetime of the worker.
-    fn start_event_monitor(&self) -> tokio::task::AbortHandle {
-        let event_rx = self.connection_manager.event_receiver();
-
-        tokio::spawn(async move {
-            let mut rx = event_rx.write().await;
-            while let Some(event) = rx.recv().await {
-                match event {
-                    ConnectionEvent::Connected => info!("Connection established successfully"),
-                    ConnectionEvent::Disconnected { reason } => {
-                        warn!("Connection lost: {}", reason)
-                    }
-                    ConnectionEvent::Reconnecting {
-                        attempt,
-                        max_attempts,
-                        delay_ms,
-                    } => info!(
-                        "Reconnecting ({}/{}) after {}ms",
-                        attempt, max_attempts, delay_ms
-                    ),
-                    ConnectionEvent::Failed { reason } => error!("Connection failed: {}", reason),
-                    ConnectionEvent::HealthCheckSuccess { rtt_ms } => {
-                        debug!("Health check OK: {}ms", rtt_ms)
-                    }
-                    ConnectionEvent::HealthCheckFailed { reason } => {
-                        warn!("Health check failed: {}", reason)
-                    }
-                    ConnectionEvent::NetworkDegraded { message } => {
-                        warn!("Network degraded: {}", message)
-                    }
-                    ConnectionEvent::NetworkRecovered => info!("Network recovered"),
-                    ConnectionEvent::ExecutionHandoffCompleted { count } => {
-                        info!("Execution handoff completed: {} executions", count)
-                    }
-                }
-            }
-        })
-        .abort_handle()
-    }
-
     fn start_metrics_reporter(&self) -> tokio::task::AbortHandle {
-        let manager = self.connection_manager.clone();
+        let connection = self.connection.clone();
 
         tokio::spawn(async move {
             let mut interval = tokio::time::interval(STATS_INTERVAL);
             loop {
                 interval.tick().await;
-                let stats = manager.stats().await;
                 info!(
-                    "Connection stats: state={} (for {}s), keepalive={}s, reconnects={}",
-                    stats.state,
-                    stats.state_duration_secs,
-                    stats.keepalive_interval_secs,
-                    stats.total_reconnections
+                    "Connection stats: keepalive={}s, reconnects={}",
+                    connection.keepalive_interval().as_secs(),
+                    connection.reconnections()
                 );
             }
         })
@@ -588,7 +697,7 @@ impl ResilientRbeWorker {
             Some(server_message::Payload::Ack(ack)) => info!("Server ACK: {}", ack.message),
             Some(server_message::Payload::Assignment(assignment)) => {
                 info!("Received assignment: {}", assignment.execution_id);
-                return Some(ServerEvent::Assignment(assignment));
+                return Some(ServerEvent::Assignment(Box::new(assignment)));
             }
             Some(server_message::Payload::Cancel(cancel)) => {
                 info!("Received cancel for execution: {}", cancel.execution_id);
@@ -627,6 +736,7 @@ impl ResilientRbeWorker {
             input_stats: None,
             stdout_digest: None,
             stderr_digest: None,
+            missing_blobs: vec![],
         }
     }
 
@@ -667,10 +777,12 @@ impl ResilientRbeWorker {
                 .await;
             timestamps.input_fetch_completed_ms = now_ms();
             match materialized {
-                Ok(root) => input_stats = Some(proto_input_stats(&root)),
-                Err(stderr) => {
+                Ok(root) => input_stats = Some(proto_input_stats(&root, self.cache_since)),
+                Err((stderr, missing_blobs)) => {
                     self.cleanup_execroot(&exec_dir).await;
-                    return self.failed_result(execution_id, started, timestamps, stderr);
+                    let mut result = self.failed_result(execution_id, started, timestamps, stderr);
+                    result.missing_blobs = missing_blobs;
+                    return result;
                 }
             }
         }
@@ -684,11 +796,42 @@ impl ResilientRbeWorker {
                 "Empty command".to_string(),
             );
         };
-        let working_dir = working_dir(&exec_dir, &assignment.working_directory);
-        create_output_parents(&working_dir, &assignment).await;
+        let working_dir = match prepare_working_dir(&exec_dir, &assignment).await {
+            Ok(dir) => dir,
+            Err(e) => {
+                self.cleanup_execroot(&exec_dir).await;
+                return self.failed_result(execution_id, started, timestamps, e);
+            }
+        };
         let (home_dir, tmp_dir) = create_sandbox_dirs(&exec_dir).await;
+        let user = match self.action_user(&exec_dir).await {
+            Ok(user) => user,
+            Err(e) => {
+                self.cleanup_execroot(&exec_dir).await;
+                return self.failed_result(
+                    execution_id,
+                    started,
+                    timestamps,
+                    format!("Failed to hand the execution directory to the action's uid: {e}"),
+                );
+            }
+        };
 
         let isolate_network = !network_allowed(&assignment, self.config.network_by_default);
+        let created = self.cgroups.as_ref().map(|cgroups| {
+            cgroups.action(
+                &cgroup::action_name(&execution_id),
+                assignment.cpu_millicores,
+                assignment.memory_bytes,
+            )
+        });
+        let cgroup = match action_cgroup(self.config.cgroups, &execution_id, created) {
+            Ok(cgroup) => cgroup,
+            Err(e) => {
+                self.cleanup_execroot(&exec_dir).await;
+                return self.failed_result(execution_id, started, timestamps, e);
+            }
+        };
         let spec = ProcessSpec {
             program: program.clone(),
             args: assignment.command[1..].to_vec(),
@@ -696,14 +839,34 @@ impl ResilientRbeWorker {
             working_dir: working_dir.clone(),
             timeout: timeout_of(&assignment),
             isolate_network,
+            sandbox: self.config.sandbox.as_ref().map(|bwrap| process::Sandbox {
+                bwrap: bwrap.clone(),
+                writable: exec_dir.clone(),
+                tmp: tmp_dir.clone(),
+                user: user.as_ref().map(ActionUser::uid),
+            }),
             stdout_path: exec_dir.with_extension("stdout"),
             stderr_path: exec_dir.with_extension("stderr"),
             capture_limit: max_capture_size() as u64,
+            cgroup_procs: cgroup.as_ref().map(ActionCgroup::procs_fd),
         };
         timestamps.execution_start_ms = now_ms();
         let run = process::run(spec, cancelled(cancel)).await;
         timestamps.execution_completed_ms = now_ms();
-        let outcome = match run {
+        let usage = match cgroup {
+            Some(cgroup) => tokio::task::spawn_blocking(move || cgroup.finish())
+                .await
+                .unwrap_or_default(),
+            None => cgroup::Usage::default(),
+        };
+        if let Some(line) = usage_line(
+            &usage,
+            assignment.action_digest.as_ref(),
+            timestamps.execution_completed_ms - timestamps.execution_start_ms,
+        ) {
+            info!("Assignment {} usage: {}", execution_id, line);
+        }
+        let mut outcome = match run {
             Ok(outcome) => outcome,
             Err(e) => {
                 self.cleanup_execroot(&exec_dir).await;
@@ -711,7 +874,9 @@ impl ResilientRbeWorker {
                     execution_id,
                     started,
                     timestamps,
-                    if isolate_network {
+                    if self.config.sandbox.is_some() {
+                        format!("Failed to start {} under bwrap: {}", program, e)
+                    } else if isolate_network {
                         format!("Failed to start {} without network: {}", program, e)
                     } else {
                         format!("Failed to start {}: {}", program, e)
@@ -729,18 +894,32 @@ impl ResilientRbeWorker {
             outcome.stderr.size,
             outcome.stderr.written
         );
+        if usage.oom_kills > 0 {
+            warn!(
+                "Assignment {}: the OOM killer ended {} of its processes (peak {:?} bytes)",
+                execution_id, usage.oom_kills, usage.memory_peak
+            );
+            append_notice(
+                &mut outcome.stderr,
+                &oom_notice(&usage, assignment.memory_bytes, self.cgroups.as_deref()),
+            )
+            .await;
+        }
         let (stdout, stdout_digest) = self.stdio_result(&outcome.stdout).await;
         let (stderr, stderr_digest) = self.stdio_result(&outcome.stderr).await;
 
-        let (output_files, output_directories, output_symlinks) = match outcome.termination {
-            Termination::Cancelled => (vec![], vec![], vec![]),
-            _ => {
-                timestamps.output_upload_start_ms = now_ms();
-                let uploaded = self.upload_outputs(&working_dir, &assignment).await;
-                timestamps.output_upload_completed_ms = now_ms();
-                uploaded
-            }
-        };
+        let (output_files, output_directories, output_symlinks, upload_error) =
+            match outcome.termination {
+                Termination::Cancelled => (vec![], vec![], vec![], None),
+                _ => {
+                    timestamps.output_upload_start_ms = now_ms();
+                    let uploaded = self
+                        .upload_outputs(&exec_dir, &working_dir, &assignment)
+                        .await;
+                    timestamps.output_upload_completed_ms = now_ms();
+                    uploaded
+                }
+            };
         self.cleanup_execroot(&exec_dir).await;
         timestamps.worker_completed_ms = now_ms();
 
@@ -752,7 +931,7 @@ impl ResilientRbeWorker {
             error: if outcome.termination == Termination::Cancelled {
                 "Cancelled by the server".to_string()
             } else {
-                String::new()
+                upload_error.unwrap_or_default()
             },
             stdout,
             stderr,
@@ -766,18 +945,34 @@ impl ResilientRbeWorker {
             completed_at_ms: chrono::Utc::now().timestamp_millis(),
             timestamps: Some(timestamps),
             input_stats,
+            missing_blobs: vec![],
         }
     }
 
+    /// A uid for the action about to run in `exec_dir`, which then owns it;
+    /// `None` when actions run as the worker's uid.
+    async fn action_user(&self, exec_dir: &Path) -> std::io::Result<Option<ActionUser>> {
+        let Some(users) = &self.action_users else {
+            return Ok(None);
+        };
+        let user = users.acquire();
+        let (dir, uid) = (exec_dir.to_path_buf(), user.uid());
+        tokio::task::spawn_blocking(move || action_user::hand_over(&dir, uid))
+            .await
+            .map_err(std::io::Error::other)??;
+        Ok(Some(user))
+    }
+
     /// Materializes the input root into `exec_dir`. The error is the stderr
-    /// of the failed result: an action never runs without all its inputs.
+    /// of the failed result, with the input the CAS no longer stores when that
+    /// is why: an action never runs without all its inputs.
     async fn materialize_input_root(
         &self,
         input_root_digest: &Digest,
         exec_dir: &Path,
-    ) -> Result<MaterializedRoot, String> {
+    ) -> Result<MaterializedRoot, (String, Vec<Digest>)> {
         let digest_info = DigestInfo::new(&input_root_digest.hash, input_root_digest.size_bytes)
-            .map_err(|e| format!("Invalid input_root_digest: {}", e))?;
+            .map_err(|e| (format!("Invalid input_root_digest: {}", e), vec![]))?;
 
         let stats = self
             .materializer
@@ -786,7 +981,14 @@ impl ResilientRbeWorker {
             .map_err(|e| {
                 let message = format!("Failed to materialize input root {}: {}", digest_info, e);
                 warn!("{} in {}", message, exec_dir.display());
-                message
+                let missing = match &e {
+                    CasError::MissingBlob(blob) => vec![Digest {
+                        hash: blob.hash_to_string(),
+                        size_bytes: blob.size,
+                    }],
+                    _ => vec![],
+                };
+                (message, missing)
             })?;
         info!(
             "Materialized {} files ({} cached) and {} symlinks in {} directories",
@@ -795,19 +997,38 @@ impl ResilientRbeWorker {
         Ok(stats)
     }
 
+    /// Uploads the declared outputs that exist. When any of them fails, the
+    /// result carries no outputs and the reason as its error, so the action
+    /// fails as an infrastructure error the client retries instead of an
+    /// incomplete result the server would store in the Action Cache.
+    ///
+    /// The command could have replaced its working directory, or a directory
+    /// above it, with a symlink; outputs are read outside the sandbox, so
+    /// that fails the upload too.
     async fn upload_outputs(
         &self,
         exec_dir: &Path,
+        working_dir: &Path,
         assignment: &WorkAssignment,
-    ) -> (Vec<OutputFile>, Vec<OutputDirectory>, Vec<OutputSymlink>) {
+    ) -> (
+        Vec<OutputFile>,
+        Vec<OutputDirectory>,
+        Vec<OutputSymlink>,
+        Option<String>,
+    ) {
         let uploaded = self
             .output_uploader
-            .upload_outputs(
+            .upload_outputs_beneath(
                 exec_dir,
+                &assignment.working_directory,
                 &assignment.output_files,
                 &assignment.output_directories,
             )
             .await;
+        if let Some(error) = upload_failure(&uploaded.errors) {
+            warn!("{} in {}", error, working_dir.display());
+            return (vec![], vec![], vec![], Some(error));
+        }
 
         let files = uploaded
             .files
@@ -841,7 +1062,7 @@ impl ResilientRbeWorker {
                 target: s.target,
             })
             .collect();
-        (files, directories, symlinks)
+        (files, directories, symlinks, None)
     }
 
     /// Removes `exec_dir` unless `RBE_KEEP_EXECROOT` is set.
@@ -890,34 +1111,62 @@ impl ResilientRbeWorker {
             warn!("Failed to cleanup execroot: {}", e);
         }
     }
-
-    async fn log_connection_stats(&self) {
-        let stats = self.connection_manager.stats().await;
-        debug!(
-            "Connection state: {} ({}s), transitions: {}, reconnects: {}",
-            stats.state,
-            stats.state_duration_secs,
-            stats.total_transitions,
-            stats.reconnect_attempts
-        );
-    }
 }
 
-/// Creates the parent directory of every declared output file and every
-/// declared output directory, relative to the working directory, as REAPI
-/// requires before the command runs.
-async fn create_output_parents(working_dir: &Path, assignment: &WorkAssignment) {
+/// The working directory of the command, created under `exec_dir` with the
+/// parent of every declared output file and every declared output
+/// directory, as REAPI requires before the command runs.
+///
+/// The worker creates these directories outside the sandbox, so a path that
+/// is not a relative path of plain names, or that crosses a symlink of the
+/// input root, fails the execution instead of leading out of `exec_dir`.
+async fn prepare_working_dir(
+    exec_dir: &Path,
+    assignment: &WorkAssignment,
+) -> Result<PathBuf, String> {
+    if let Some(path) = unclean_path(assignment) {
+        return Err(format!(
+            "Invalid path {path:?}: not a relative path of plain names"
+        ));
+    }
+    let working_dir = working_dir(exec_dir, &assignment.working_directory);
+    if !assignment.working_directory.is_empty() {
+        exec_path::create_dirs_beneath(exec_dir, Path::new(&assignment.working_directory))
+            .await
+            .map_err(|e| format!("Failed to create the working directory: {e}"))?;
+    }
     let file_parents = assignment
         .output_files
         .iter()
         .filter_map(|file| Path::new(file).parent());
     let directories = assignment.output_directories.iter().map(Path::new);
     for relative in file_parents.chain(directories) {
-        let dir = working_dir.join(relative);
-        if let Err(e) = tokio::fs::create_dir_all(&dir).await {
-            warn!("Failed to create output directory {:?}: {}", dir, e);
+        match exec_path::create_dirs_beneath(&working_dir, relative).await {
+            Ok(()) => {}
+            Err(e @ ExecPathError::Symlink(_)) => {
+                return Err(format!(
+                    "Failed to create output directory {}: {e}",
+                    relative.display()
+                ))
+            }
+            Err(e) => warn!(
+                "Failed to create output directory {:?}: {}",
+                working_dir.join(relative),
+                e
+            ),
         }
     }
+    Ok(working_dir)
+}
+
+/// The working directory or the first declared output that is not a
+/// relative path of plain names.
+fn unclean_path(assignment: &WorkAssignment) -> Option<&str> {
+    std::iter::once(assignment.working_directory.as_str())
+        .filter(|dir| !dir.is_empty())
+        .chain(assignment.output_files.iter().map(String::as_str))
+        .chain(assignment.output_directories.iter().map(String::as_str))
+        .find(|path| !exec_path::is_clean_relative(path))
 }
 
 /// The `HOME` and `TMPDIR` of the command, private to its execution
@@ -944,16 +1193,40 @@ fn host_labels(os: &str, arch: &str) -> Vec<String> {
     vec![format!("os={os}"), format!("arch={arch}")]
 }
 
+/// What an action used, as `key=value` fields to aggregate by action
+/// digest (`<sha256>-<size>`, as the server sends it): `None` without a
+/// cgroup, where the kernel counted nothing.
+fn usage_line(usage: &cgroup::Usage, action: Option<&Digest>, wall_ms: i64) -> Option<String> {
+    let cpu_usec = usage.cpu_usec?;
+    Some(format!(
+        "action={} wall_ms={} cpu_ms={} memory_peak_bytes={}",
+        action.map_or("", |d| d.hash.as_str()),
+        wall_ms,
+        cpu_usec / 1000,
+        usage.memory_peak.unwrap_or(0)
+    ))
+}
+
+/// The label that tells whoever lists the workers whether this worker's
+/// actions run in cgroups of their own, which under `auto` depends on the node.
+fn cgroups_label(enabled: bool) -> String {
+    format!("cgroups={}", if enabled { "on" } else { "off" })
+}
+
 /// A server message the run loop acts on.
 enum ServerEvent {
     /// Queued until a slot is free.
-    Assignment(WorkAssignment),
+    Assignment(Box<WorkAssignment>),
     /// Cancels the running assignment with this execution id.
     Cancel(String),
 }
 
 /// One assignment running on this worker; up to `MAX_CONCURRENT` run at once.
-type Execution<'a> = Pin<Box<dyn Future<Output = ProtoExecutionResult> + Send + 'a>>;
+fn result_message(result: ProtoExecutionResult) -> WorkerMessage {
+    WorkerMessage {
+        payload: Some(worker_message::Payload::Result(result)),
+    }
+}
 
 /// Resolves when the server cancels the assignment. Dropping the sender
 /// (the assignment finished) is not a cancellation.
@@ -1042,6 +1315,30 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
+/// The error of a result whose outputs could not all be uploaded, naming the
+/// first few; `None` when every one was.
+fn upload_failure(errors: &[(String, String)]) -> Option<String> {
+    if errors.is_empty() {
+        return None;
+    }
+    let shown: Vec<String> = errors
+        .iter()
+        .take(5)
+        .map(|(path, error)| format!("{path}: {error}"))
+        .collect();
+    let more = errors.len().saturating_sub(shown.len());
+    Some(format!(
+        "Failed to upload {} output(s): {}{}",
+        errors.len(),
+        shown.join("; "),
+        if more > 0 {
+            format!("; and {more} more")
+        } else {
+            String::new()
+        }
+    ))
+}
+
 fn working_dir(exec_dir: &Path, working_directory: &str) -> PathBuf {
     if working_directory.is_empty() {
         exec_dir.to_path_buf()
@@ -1088,8 +1385,17 @@ fn action_environment(
     env
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    if std::env::args().nth(1).as_deref() == Some(cgroup::DELEGATE_ARG) {
+        return cgroup::delegate_main().map_err(|e| anyhow::anyhow!("cgroup helper: {e}"));
+    }
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?
+        .block_on(run_worker())
+}
+
+async fn run_worker() -> anyhow::Result<()> {
     let subscriber = tracing_subscriber::FmtSubscriber::builder()
         .with_env_filter(
             tracing_subscriber::EnvFilter::builder()
@@ -1099,8 +1405,29 @@ async fn main() -> anyhow::Result<()> {
         .finish();
     tracing::subscriber::set_global_default(subscriber)?;
 
-    let config = ResilientWorkerConfig::from_env()?;
+    let mut config = ResilientWorkerConfig::from_env()?;
     seed_fastrand_from_worker_id(&config.worker_id);
+    let action_users = config
+        .sandbox
+        .as_ref()
+        .and_then(|_| ActionUsers::for_this_process());
+    if let Some(bwrap) = &config.sandbox {
+        let first_user = action_users.as_ref().map(|_| action_user::FIRST_UID);
+        check_sandbox(bwrap, Path::new(&config.workdir), first_user).await?;
+        match first_user {
+            Some(uid) => info!(
+                "Actions run under {}, each as a uid of its own from {}",
+                bwrap.display(),
+                uid
+            ),
+            None => warn!(
+                "Actions run under {} as the worker's uid: one can signal the others and the worker",
+                bwrap.display()
+            ),
+        }
+    }
+    let cgroups = set_up_cgroups(&config)?.map(Arc::new);
+    config.labels.push(cgroups_label(cgroups.is_some()));
     info!(
         "Worker {} for {} (credentials: {})",
         config.worker_id,
@@ -1112,7 +1439,96 @@ async fn main() -> anyhow::Result<()> {
         }
     );
 
-    ResilientRbeWorker::new(config).await?.run().await
+    Arc::new(ResilientRbeWorker::new(config, cgroups, action_users).await?)
+        .run()
+        .await
+}
+
+/// The actions' cgroups `config` asks for: `None` when off, or when `auto`
+/// and the node does not allow them.
+fn set_up_cgroups(config: &ResilientWorkerConfig) -> anyhow::Result<Option<Delegation>> {
+    if config.cgroups == cgroup::Mode::Off {
+        return Ok(None);
+    }
+    match Delegation::setup(config.cgroup_reserve_bytes) {
+        Ok(delegation) => {
+            info!(
+                "Actions run in cgroups of their own (shared memory limit: {})",
+                delegation
+                    .actions_memory_max()
+                    .map_or("none".to_string(), |max| format!("{} MiB", max >> 20))
+            );
+            Ok(Some(delegation))
+        }
+        Err(e) if config.cgroups == cgroup::Mode::Auto => {
+            warn!("Actions run in the worker's cgroup: {}", e);
+            Ok(None)
+        }
+        Err(e) => Err(anyhow::anyhow!("RBE_WORKER_CGROUPS=required: {e}")),
+    }
+}
+
+/// The cgroup an action runs in, from the attempt to `create` it: under
+/// `required` an action never runs without one, so a failure fails the action
+/// (a process of it could outlive its group and race the output upload).
+fn action_cgroup<T>(
+    mode: cgroup::Mode,
+    execution_id: &str,
+    created: Option<std::io::Result<T>>,
+) -> Result<Option<T>, String> {
+    match created {
+        None => Ok(None),
+        Some(Ok(cgroup)) => Ok(Some(cgroup)),
+        Some(Err(e)) if mode == cgroup::Mode::Required => Err(format!(
+            "RBE_WORKER_CGROUPS=required: creating the action's cgroup: {e}"
+        )),
+        Some(Err(e)) => {
+            warn!("Assignment {} runs without a cgroup: {}", execution_id, e);
+            Ok(None)
+        }
+    }
+}
+
+/// The line added to the stderr of an action the OOM killer ended in.
+fn oom_notice(usage: &cgroup::Usage, memory_bytes: u64, cgroups: Option<&Delegation>) -> String {
+    let peak = usage.memory_peak.map_or(String::new(), |peak| {
+        format!(" after using {} MiB", peak >> 20)
+    });
+    let shared = cgroups
+        .and_then(Delegation::actions_memory_max)
+        .map(|max| format!("the running actions share {} MiB", max >> 20));
+    let limit = match (memory_bytes, shared) {
+        (0, None) => String::new(),
+        (0, Some(shared)) => format!(" ({shared})"),
+        (own, None) => format!(" (its Memory limit is {} MiB)", own >> 20),
+        (own, Some(shared)) => format!(" (its Memory limit is {} MiB; {shared})", own >> 20),
+    };
+    format!("\nFerrisRBE: the action ran out of memory and the OOM killer ended it{peak}{limit}.\n")
+}
+
+/// Appends `notice` to a captured stream, past its capture limit if need be.
+async fn append_notice(captured: &mut Captured, notice: &str) {
+    use tokio::io::AsyncWriteExt;
+    let file = tokio::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(&captured.path)
+        .await;
+    let written = match file {
+        Ok(mut file) => file.write_all(notice.as_bytes()).await,
+        Err(e) => Err(e),
+    };
+    match written {
+        Ok(()) => {
+            captured.size += notice.len() as u64;
+            captured.written += notice.len() as u64;
+        }
+        Err(e) => warn!(
+            "Cannot add the OOM notice to {}: {}",
+            captured.path.display(),
+            e
+        ),
+    }
 }
 
 /// Seeds the thread-local `fastrand` generator from a hash of `worker_id`.
@@ -1209,6 +1625,105 @@ mod tests {
             host_labels("linux", "x86_64"),
             vec!["os=linux", "arch=amd64"]
         );
+    }
+
+    #[test]
+    fn usage_is_logged_only_for_an_action_with_a_cgroup() {
+        let action = Digest {
+            hash: format!("{}-183", "ab".repeat(32)),
+            size_bytes: 0,
+        };
+        let usage = cgroup::Usage {
+            oom_kills: 0,
+            memory_peak: Some(3 << 20),
+            cpu_usec: Some(1_500_000),
+        };
+        assert_eq!(
+            usage_line(&usage, Some(&action), 2000).as_deref(),
+            Some(
+                format!(
+                    "action={} wall_ms=2000 cpu_ms=1500 memory_peak_bytes=3145728",
+                    action.hash
+                )
+                .as_str()
+            )
+        );
+        assert_eq!(
+            usage_line(&cgroup::Usage::default(), Some(&action), 2000),
+            None
+        );
+    }
+
+    #[test]
+    fn under_required_an_action_never_runs_without_its_cgroup() {
+        let refused = || Some(Err::<(), _>(std::io::Error::other("EBUSY")));
+        assert!(action_cgroup(cgroup::Mode::Required, "e", refused())
+            .unwrap_err()
+            .contains("EBUSY"));
+        assert_eq!(action_cgroup(cgroup::Mode::Auto, "e", refused()), Ok(None));
+        assert_eq!(
+            action_cgroup(cgroup::Mode::Required, "e", Some(Ok(7))),
+            Ok(Some(7))
+        );
+        assert_eq!(action_cgroup::<()>(cgroup::Mode::Off, "e", None), Ok(None));
+    }
+
+    #[test]
+    fn the_cgroups_label_reports_whether_actions_got_their_own() {
+        assert_eq!(cgroups_label(true), "cgroups=on");
+        assert_eq!(cgroups_label(false), "cgroups=off");
+    }
+
+    #[test]
+    fn upload_errors_fail_the_result_naming_the_first_outputs() {
+        assert_eq!(upload_failure(&[]), None);
+        assert_eq!(
+            upload_failure(&[("out/a.jar".into(), "CAS rejected blob".into())]).as_deref(),
+            Some("Failed to upload 1 output(s): out/a.jar: CAS rejected blob")
+        );
+        let many: Vec<(String, String)> = (0..7)
+            .map(|i| (format!("out/{i}"), "timeout".to_string()))
+            .collect();
+        let error = upload_failure(&many).unwrap();
+        assert!(error.starts_with("Failed to upload 7 output(s): out/0: timeout;"));
+        assert!(error.ends_with("out/4: timeout; and 2 more"));
+    }
+
+    #[tokio::test]
+    async fn output_parents_never_leave_the_execution_root() {
+        let exec_dir = tempfile::TempDir::new().unwrap();
+        let outside = tempfile::TempDir::new().unwrap();
+        std::os::unix::fs::symlink(outside.path(), exec_dir.path().join("leak")).unwrap();
+        let with = |working_directory: &str, files: &[&str], dirs: &[&str]| WorkAssignment {
+            working_directory: working_directory.into(),
+            output_files: files.iter().map(|f| f.to_string()).collect(),
+            output_directories: dirs.iter().map(|d| d.to_string()).collect(),
+            ..Default::default()
+        };
+
+        let made = prepare_working_dir(
+            exec_dir.path(),
+            &with("pkg", &["bazel-out/bin/a.o", "top.txt"], &["gen"]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(made, exec_dir.path().join("pkg"));
+        assert!(made.join("bazel-out/bin").is_dir());
+        assert!(made.join("gen").is_dir());
+
+        for (working_directory, files, dirs) in [
+            ("/etc", &[][..], &[][..]),
+            ("", &["../exec-2/out"][..], &[][..]),
+            ("", &[][..], &["/tmp/x"][..]),
+            ("leak", &[][..], &[][..]),
+            ("", &["leak/made/out"][..], &[][..]),
+            ("", &[][..], &["leak/made"][..]),
+        ] {
+            let refused =
+                prepare_working_dir(exec_dir.path(), &with(working_directory, files, dirs)).await;
+            assert!(refused.is_err(), "{working_directory:?} {files:?} {dirs:?}");
+        }
+        assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
     }
 
     #[test]

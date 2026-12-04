@@ -1,0 +1,48 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+rust_library(
+    name = "sandbox",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "rbe_sandbox",
+    edition = "2021",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//crates/core",
+        "//crates/kube",
+        "@rbe_crates//:anyhow",
+        "@rbe_crates//:chrono",
+        "@rbe_crates//:reqwest",
+        "@rbe_crates//:serde",
+        "@rbe_crates//:serde_json",
+        "@rbe_crates//:tokio",
+        "@rbe_crates//:tracing",
+    ],
+)
+
+rust_library(
+    name = "fake",
+    testonly = True,
+    srcs = ["src/fake.rs"],
+    crate_name = "rbe_sandbox_fake",
+    edition = "2021",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        ":sandbox",
+        "//crates/kube",
+        "@rbe_crates//:axum",
+        "@rbe_crates//:reqwest",
+        "@rbe_crates//:serde_json",
+        "@rbe_crates//:tokio",
+    ],
+)
+
+rust_test(
+    name = "sandbox_test",
+    crate = ":sandbox",
+    edition = "2021",
+    deps = [
+        "@rbe_crates//:axum",
+        "@rbe_crates//:futures",
+        "@rbe_crates//:tempfile",
+    ],
+)

@@ -1,0 +1,85 @@
+{
+  "realm": "ferris-test",
+  "enabled": true,
+  "accessTokenLifespan": 3600,
+  "roles": {
+    "realm": [{ "name": "ferrisrbe-user" }, { "name": "ferrisrbe-admin" }]
+  },
+  "groups": [
+    {
+      "name": "tenants",
+      "subGroups": [{ "name": "acme" }, { "name": "globex" }]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "rbe-test",
+      "publicClient": true,
+      "directAccessGrantsEnabled": true,
+      "standardFlowEnabled": false,
+      "protocolMappers": [
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "full.path": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false",
+            "claim.name": "groups"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "alice",
+      "enabled": true,
+      "email": "alice@acme.test",
+      "firstName": "Alice",
+      "lastName": "Acme",
+      "credentials": [
+        { "type": "password", "value": "alice", "temporary": false }
+      ],
+      "realmRoles": ["ferrisrbe-user"],
+      "groups": ["/tenants/acme"]
+    },
+    {
+      "username": "bob",
+      "enabled": true,
+      "email": "bob@globex.test",
+      "firstName": "Bob",
+      "lastName": "Globex",
+      "credentials": [
+        { "type": "password", "value": "bob", "temporary": false }
+      ],
+      "realmRoles": ["ferrisrbe-user"],
+      "groups": ["/tenants/globex"]
+    },
+    {
+      "username": "carol",
+      "enabled": true,
+      "email": "carol@both.test",
+      "firstName": "Carol",
+      "lastName": "Both",
+      "credentials": [
+        { "type": "password", "value": "carol", "temporary": false }
+      ],
+      "realmRoles": ["ferrisrbe-user"],
+      "groups": ["/tenants/acme", "/tenants/globex"]
+    },
+    {
+      "username": "olga",
+      "enabled": true,
+      "email": "olga@ops.test",
+      "firstName": "Olga",
+      "lastName": "Ops",
+      "credentials": [
+        { "type": "password", "value": "olga", "temporary": false }
+      ],
+      "realmRoles": ["ferrisrbe-user", "ferrisrbe-admin"]
+    }
+  ]
+}

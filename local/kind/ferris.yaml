@@ -1,0 +1,162 @@
+apiVersion: v1
+kind: Namespace
+metadata: {name: ferris}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: seaweedfs, namespace: ferris}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: seaweedfs}}
+  template:
+    metadata: {labels: {app: seaweedfs}}
+    spec:
+      containers:
+      - name: s3
+        image: docker.io/chrislusf/seaweedfs:latest
+        imagePullPolicy: Never
+        args: [server, -s3, -dir=/data]
+        readinessProbe: {tcpSocket: {port: 8333}, periodSeconds: 2}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: seaweedfs, namespace: ferris}
+spec:
+  selector: {app: seaweedfs}
+  ports: [{port: 8333}]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: rbe-cache, namespace: ferris}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: rbe-cache-leader, namespace: ferris}
+rules:
+- {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [create]}
+- {apiGroups: [coordination.k8s.io], resources: [leases], resourceNames: [rbe-cache], verbs: [get, update]}
+- {apiGroups: [""], resources: [pods], verbs: [get, list, patch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: rbe-cache-leader, namespace: ferris}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: rbe-cache-leader}
+subjects: [{kind: ServiceAccount, name: rbe-cache, namespace: ferris}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: rbe-cache, namespace: ferris}
+spec:
+  type: NodePort
+  selector: {app: rbe-cache, role: leader}
+  ports:
+  - {name: grpc, port: 9094, targetPort: 9094, nodePort: 30094}
+  - {name: http, port: 8080, targetPort: 8080, nodePort: 30080}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: rbe-cache-peers, namespace: ferris}
+spec:
+  clusterIP: None
+  selector: {app: rbe-cache}
+  ports: [{name: grpc, port: 9094}]
+---
+# Every Ready replica, as in production: the workers' CAS and, in the data scenarios, Bazel's cache.
+apiVersion: v1
+kind: Service
+metadata: {name: rbe-cache-data, namespace: ferris}
+spec:
+  selector: {app: rbe-cache}
+  ports: [{name: grpc, port: 9094}]
+---
+# One NodePort per replica, to point Bazel at a given one.
+apiVersion: v1
+kind: Service
+metadata: {name: rbe-cache-0, namespace: ferris}
+spec:
+  type: NodePort
+  selector: {app: rbe-cache, statefulset.kubernetes.io/pod-name: rbe-cache-0}
+  ports: [{name: grpc, port: 9094, nodePort: 30095}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: rbe-cache-1, namespace: ferris}
+spec:
+  type: NodePort
+  selector: {app: rbe-cache, statefulset.kubernetes.io/pod-name: rbe-cache-1}
+  ports: [{name: grpc, port: 9094, nodePort: 30096}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: rbe-cache, namespace: ferris}
+spec:
+  replicas: 2
+  serviceName: rbe-cache-peers
+  podManagementPolicy: Parallel
+  selector: {matchLabels: {app: rbe-cache}}
+  template:
+    metadata: {labels: {app: rbe-cache}}
+    spec:
+      serviceAccountName: rbe-cache
+      terminationGracePeriodSeconds: 60
+      containers:
+      - name: rbe-cache
+        image: docker.io/ferrisrbe/server:latest
+        imagePullPolicy: Never
+        env:
+        - {name: RUST_LOG, value: "info,rbe_server::server::byte_stream=warn,rbe_server::server::cas_service=warn,rbe_server::server::action_cache_service=warn,rbe_storage::cache=warn"}
+        - {name: RBE_PORT, value: "9094"}
+        - {name: RBE_HTTP_PORT, value: "8080"}
+        - {name: RBE_CACHE_DIR, value: /data}
+        - {name: RBE_BES_DATA_DIR, value: /data/bes}
+        - {name: RBE_CACHE_MAX_SIZE_GB, value: "5"}
+        - {name: RBE_LEADER_LEASE, value: rbe-cache}
+        - {name: RBE_BES_ARCHIVE_SYNC_SECS, value: "20"}
+        - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+        - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
+        - {name: RBE_CAS_S3_BUCKET, value: ferris}
+        - {name: RBE_CAS_S3_PREFIX, value: kind/}
+        - {name: AWS_ENDPOINT, value: "http://seaweedfs:8333"}
+        - {name: AWS_ALLOW_HTTP, value: "true"}
+        - {name: AWS_REGION, value: us-east-1}
+        - {name: AWS_ACCESS_KEY_ID, value: local}
+        - {name: AWS_SECRET_ACCESS_KEY, value: local}
+        - {name: AWS_VIRTUAL_HOSTED_STYLE_REQUEST, value: "false"}
+        ports: [{name: grpc, containerPort: 9094}, {name: http, containerPort: 8080}]
+        readinessProbe: {httpGet: {path: /readyz, port: http}, periodSeconds: 2}
+        startupProbe: {httpGet: {path: /healthz, port: http}, periodSeconds: 2, failureThreshold: 30}
+        volumeMounts: [{name: data, mountPath: /data}]
+  volumeClaimTemplates:
+  - metadata: {name: data}
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources: {requests: {storage: 5Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: rbe-worker, namespace: ferris}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: rbe-worker}}
+  template:
+    metadata: {labels: {app: rbe-worker}}
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+      - name: rbe-worker
+        image: docker.io/ferrisrbe/worker:latest
+        imagePullPolicy: Never
+        env:
+        - {name: RUST_LOG, value: info}
+        - {name: SERVER_ENDPOINT, value: "http://rbe-cache:9094"}
+        - {name: CAS_ENDPOINT, value: "http://rbe-cache-data:9094"}
+        - {name: MAX_CONCURRENT, value: "4"}
+        - {name: WORKDIR, value: /workspace}
+        - {name: WORKER_LABELS, value: "os=linux,arch=arm64"}
+        - {name: RBE_WORKER_NETWORK, value: "off"}
+        - {name: RBE_KEEPALIVE_INTERVAL_SECS, value: "2"}
+        - {name: RBE_RECONNECT_BASE_DELAY_MS, value: "500"}
+        - {name: RBE_RECONNECT_MAX_DELAY_MS, value: "2000"}
+        - {name: RBE_MAX_RECONNECT_ATTEMPTS, value: "100"}
+        volumeMounts: [{name: workspace, mountPath: /workspace}]
+      volumes: [{name: workspace, emptyDir: {}}]

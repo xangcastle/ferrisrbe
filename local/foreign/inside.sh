@@ -1,0 +1,100 @@
+#!/bin/bash
+# Runs inside warm.sh's container, as root in a privileged container with no network: the server, the producer and the jobs of a foreign
+# repository. The repository's own code runs as podman. Paths under /e2e are on the VM's disk, so overlays can have an upper layer there.
+set -euo pipefail
+export PATH=/opt/ferris:$PATH
+# Where bazelisk keeps its downloads: measure.sh left Bazel there, and it stays out of the cache the producer replaces.
+export BAZELISK_HOME=/home/podman/.cache/bazelisk
+e=/e2e
+cache=$e/cache
+root=$cache/bazel/_bazel_podman
+ws=$cache/builds/foreign
+repo=$e/repo
+grpc=19194
+http=18188
+id=$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')
+F=$e/ferris/producer-$id
+pod=foreign-$id
+mkdir -p "$e/server" "$e/central" "$e/node" "$e/metrics" "$root"
+chown -R 1000:1000 "$cache"
+cleanup() {
+  status=$?
+  cd /
+  [[ -n ${server_pid:-} ]] && kill "$server_pid" 2> /dev/null || true
+  snapshot volume destroy --dir "$F" --pool "ferris-pool-$id" --device "ferris-snap-$id" --device "ferris-work-$id" 2> /dev/null || true
+  ((status == 0)) || tail -30 "$e/server.log" 2> /dev/null || true
+}
+trap cleanup EXIT
+
+env RUST_LOG=warn RBE_BIND_ADDRESS=127.0.0.1 RBE_PORT=$grpc RBE_HTTP_PORT=$http RBE_CACHE_DIR="$e/server" \
+  RBE_BES_DATA_DIR="$e/server/bes" server > "$e/server.log" 2>&1 &
+server_pid=$!
+for _ in $(seq 120); do curl -fs "http://127.0.0.1:$http/api/workers" > /dev/null && break || sleep 0.5; done
+
+# The producer clones from a bare repository; its path is the profile's repository name.
+git config --global --add safe.directory '*'
+git clone -q --bare /src "$repo.git"
+git --git-dir="$repo.git" update-ref refs/heads/main HEAD
+git --git-dir="$repo.git" symbolic-ref HEAD refs/heads/main
+# A repository without a lock file asks the registry again on every new output base, which a closed network cannot answer: the one Bazel
+# wrote while measure.sh fetched goes in as a commit of the harness, and a tracked one is left as it is.
+if [[ -f /src/MODULE.bazel.lock ]] && ! git --git-dir="$repo.git" cat-file -e HEAD:MODULE.bazel.lock 2> /dev/null; then
+  git clone -q "$repo.git" "$e/lock"
+  cp /src/MODULE.bazel.lock "$e/lock/"
+  (cd "$e/lock" && git add -f MODULE.bazel.lock && git -c user.name=harness -c user.email=harness@local commit -qm lock && git push -q origin HEAD:main)
+  rm -rf "$e/lock"
+  echo "the harness added MODULE.bazel.lock"
+fi
+chown -R 1000:1000 "$repo.git"
+
+as_job() { runuser -u podman -- env HOME=/home/podman BAZELISK_HOME="$BAZELISK_HOME" USE_BAZEL_VERSION="$USE_BAZEL_VERSION" "$@"; }
+startup=(--output_user_root="$root" --output_base="$root/build" --host_jvm_args=-XX:-UsePerfData --host_jvm_args=-Xmx$HEAP)
+common=(--repository_cache=/home/podman/rc --nobuild --keep_going)
+as_job git clone -q "$repo.git" "$ws"
+for build in 1 2 3 4 5; do
+  (cd "$ws" && as_job bazel "${startup[@]}" build "${common[@]}" --bes_backend=grpc://127.0.0.1:$grpc \
+    --build_metadata=JOB_NAME=e2e --build_metadata=REPO_URL="$repo" $TARGETS > "$e/build-$build.log" 2>&1) || true
+done
+grep -aE 'Analyzed|ERROR' "$e/build-1.log" | tail -2
+cold_seconds=$(sed -n 's/.*Elapsed time: \([0-9.]*\)s.*/\1/p' "$e/build-1.log" | tail -1)
+(cd "$ws" && as_job bazel "${startup[@]}" shutdown) || true
+curl -fs "http://127.0.0.1:$http/api/warm-profiles" | jq -c '[.profiles[] | {id, command, bazel}]'
+rm -rf "${cache:?}"/*
+
+once() {
+  env POD_NAME="$pod" FERRIS_DIR="$e/ferris" FERRIS_CACHE="$cache" FERRIS_SCRATCH="$F/scratch" FERRIS_METRICS_DIR="$e/metrics" \
+    FERRIS_API_URL="http://127.0.0.1:$http" FERRIS_ORIGINS="$repo" FERRIS_BES_BACKEND="grpc://127.0.0.1:$grpc" \
+    FERRIS_IDLE_GC_SECONDS=2 FERRIS_POOL_SIZE=$POOL RBE_ENDPOINT="http://127.0.0.1:$grpc" \
+    unshare --pid --fork --mount --mount-proc snapshot produce --once > "$e/once.log" 2>&1 || {
+    tail -60 "$e/once.log"
+    exit 1
+  }
+}
+once
+grep -aE 'warming|warmed|dumped|published|pushed image' "$e/once.log" | tail -4
+env FERRIS_DIR="$e/node" FERRIS_CACHE="$cache" FERRIS_SCRATCH="$e/prefetch" FERRIS_CENTRAL_DIR="$e/central" \
+  FERRIS_API_URL="http://127.0.0.1:$http" RBE_ENDPOINT="http://127.0.0.1:$grpc" CI_PROJECT_URL="$repo" \
+  unshare --mount snapshot prefetch e2e > "$e/prefetch.log" 2>&1 || { tail -30 "$e/prefetch.log"; exit 1; }
+grep -aE 'ferris: ' "$e/prefetch.log" | tail -2
+
+ok=0
+for n in $(seq "$RESUMES"); do
+  rm -rf "$e/job"
+  if unshare --pid --fork --mount --mount-proc bash -euo pipefail -c "
+    export FERRIS_DIR=$e/node FERRIS_CACHE=$cache FERRIS_SCRATCH=$e/job FERRIS_METRICS_DIR=$e/metrics FERRIS_CENTRAL_DIR=$e/central
+    export FERRIS_API_URL=http://127.0.0.1:$http RBE_ENDPOINT=http://127.0.0.1:$grpc CI_JOB_NAME=e2e CI_PROJECT_URL=$repo
+    snapshot job-warm build 2> $e/job-warm.log || { cat $e/job-warm.log; exit 1; }
+    cd \$(cat $e/job/workspace)
+    unprivileged='setpriv --reuid=1000 --regid=1000 --clear-groups --inh-caps=-all --bounding-set=-all --no-new-privs env HOME=/home/podman'
+    export BAZELISK_HOME=$BAZELISK_HOME
+    \$unprivileged env BAZELISK_HOME=$BAZELISK_HOME USE_BAZEL_VERSION=$USE_BAZEL_VERSION bazel ${startup[*]} build ${common[*]} $TARGETS" > "$e/job.log" 2>&1 &&
+    ! grep -q 'Starting local Bazel server' "$e/job.log" && grep -q '(0 packages loaded' "$e/job.log"; then
+    ok=$((ok + 1))
+  else
+    echo "resume $n failed:"
+    tail -5 "$e/job.log"
+  fi
+done
+warm_seconds=$(sed -n 's/.*Elapsed time: \([0-9.]*\)s.*/\1/p' "$e/job.log" | tail -1)
+echo "resumed $ok of $RESUMES; cold ${cold_seconds:-?} s, warm ${warm_seconds:-?} s"
+((ok == RESUMES))

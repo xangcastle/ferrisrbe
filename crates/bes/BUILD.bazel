@@ -1,0 +1,58 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+rust_library(
+    name = "bes",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "rbe_bes",
+    edition = "2021",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//crates/core",
+        "//crates/fleet",
+        "//crates/metrics",
+        "//crates/proto",
+        "//crates/proxy",
+        "//crates/sandbox",
+        "//crates/storage",
+        "@rbe_crates//:anyhow",
+        "@rbe_crates//:axum",
+        "@rbe_crates//:bytes",
+        "@rbe_crates//:chrono",
+        "@rbe_crates//:dashmap",
+        "@rbe_crates//:fastrand",
+        "@rbe_crates//:flate2",
+        "@rbe_crates//:futures",
+        "@rbe_crates//:hex",
+        "@rbe_crates//:include_dir",
+        "@rbe_crates//:mime_guess",
+        "@rbe_crates//:object_store",
+        "@rbe_crates//:once_cell",
+        "@rbe_crates//:parking_lot",
+        "@rbe_crates//:prost",
+        "@rbe_crates//:prost-types",
+        "@rbe_crates//:serde",
+        "@rbe_crates//:serde_json",
+        "@rbe_crates//:sha2",
+        "@rbe_crates//:thiserror",
+        "@rbe_crates//:tokio",
+        "@rbe_crates//:tokio-stream",
+        "@rbe_crates//:tonic",
+        "@rbe_crates//:tracing",
+    ],
+)
+
+rust_test(
+    name = "bes_test",
+    compile_data = glob(["src/testdata/**"]),
+    crate = ":bes",
+    edition = "2021",
+    proc_macro_deps = [
+        "@rbe_crates//:async-trait",
+    ],
+    deps = [
+        "//crates/sandbox:fake",
+        "@rbe_crates//:libc",
+        "@rbe_crates//:tempfile",
+        "@rbe_crates//:tower",
+    ],
+)

@@ -1,0 +1,23 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+rust_library(
+    name = "metrics",
+    srcs = ["src/lib.rs"],
+    crate_name = "rbe_metrics",
+    edition = "2021",
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//crates/core",
+        "@rbe_crates//:chrono",
+        "@rbe_crates//:prometheus",
+        "@rbe_crates//:sysinfo",
+        "@rbe_crates//:tokio",
+        "@rbe_crates//:tracing",
+    ],
+)
+
+rust_test(
+    name = "metrics_test",
+    crate = ":metrics",
+    edition = "2021",
+)

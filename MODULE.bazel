@@ -1,135 +1,148 @@
 module(
     name = "ferrisrbe",
-    version = "0.1.0",
+    version = "0.0.0",
 )
 
-bazel_dep(name = "rules_rust", version = "0.70.0")
-bazel_dep(name = "rules_proto", version = "7.1.0")
-bazel_dep(name = "protobuf", version = "29.3", repo_name = "com_google_protobuf")
-bazel_dep(name = "rules_oci", version = "2.3.0")
 bazel_dep(name = "aspect_bazel_lib", version = "2.22.5")
-bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "aspect_rules_js", version = "3.6.1")
 bazel_dep(name = "bazel_skylib", version = "1.9.0")
-bazel_dep(name = "hermetic_cc_toolchain", version = "3.1.1")
-bazel_dep(name = "rules_nodejs", version = "6.7.4")
-bazel_dep(name = "aspect_rules_js", version = "3.1.2")
+bazel_dep(name = "criu", version = "0.0.0")
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "protobuf", version = "32.1", repo_name = "com_google_protobuf")
+bazel_dep(name = "rules_cc", version = "0.2.25")
+bazel_dep(name = "rules_oci", version = "2.3.0")
+bazel_dep(name = "rules_py", version = "1.11.5", repo_name = "aspect_rules_py")
+bazel_dep(name = "rules_rust", version = "0.70.0")
+bazel_dep(name = "rules_shell", version = "0.8.0")
 bazel_dep(name = "rules_vite", version = "0.1.0")
+bazel_dep(name = "llvm", version = "0.8.24")
+
+local_path_override(
+    module_name = "criu",
+    path = "third_party/criu",
+)
+
 git_override(
     module_name = "rules_vite",
-    commit = "91e7cc6f41d9065a453b2ab6cb0eac60ac5e3c42",
+    commit = "e6e285a359075565614894f41afd7699ad36a327",
+    patch_strip = 1,
+    patches = ["//third_party/patches:rules_vite-0001-vite-build-in-a-dependency-module.patch"],
     remote = "https://github.com/xangcastle/rules_vite.git",
 )
 
-bazel_dep(name = "rules_shell", version = "0.6.1", dev_dependency = True)
-
-node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node", dev_dependency = True)
-node.toolchain(
-    node_version = "22.14.0",
+single_version_override(
+    module_name = "rules_rust",
+    patch_strip = 1,
+    patches = ["//third_party/patches:rules_rust-0001-coverage-extra-objects.patch"],
+    version = "0.70.0",
 )
 
-npm = use_extension("@aspect_rules_js//npm:extensions.bzl", "npm", dev_dependency = True)
-npm.npm_translate_lock(
-    name = "npm",
-    pnpm_lock = "//ui:pnpm-lock.yaml",
-    verify_node_modules_ignored = "//:.bazelignore",
-)
-use_repo(npm, "npm")
-
-shadcn = use_extension("@rules_vite//shadcn:extensions.bzl", "shadcn")
-shadcn.components(
-    name = "shadcn",
-    lock = "//ui:shadcn-lock.json",
-)
-use_repo(shadcn, "shadcn")
-
-toolchains = use_extension("@hermetic_cc_toolchain//toolchain:ext.bzl", "toolchains")
-use_repo(toolchains, "zig_sdk")
-
-register_toolchains(
-    "@zig_sdk//toolchain:linux_amd64_gnu.2.28",
-    "@zig_sdk//toolchain:linux_arm64_gnu.2.28",
+git_override(
+    module_name = "rules_py",
+    commit = "89c432d1a76e6bdcb35ca5507b80a090eaf03f37",
+    remote = "https://github.com/aspect-build/rules_py.git",
 )
 
-rust = use_extension("@rules_rust//rust:extensions.bzl", "rust")
+rust = use_extension("@rules_rust//rust:extensions.bzl", "rust", dev_dependency = True)
 rust.toolchain(
     edition = "2021",
     extra_target_triples = [
-        "x86_64-unknown-linux-gnu",
         "aarch64-unknown-linux-gnu",
+        "x86_64-unknown-linux-gnu",
     ],
-    # 1.88+ is a hard floor: reqwest -> url -> idna -> icu_collections 2.x uses
-    # let-chains and `unsigned_is_multiple_of`, both unstable before then.
-    versions = ["1.90.0"],
+    versions = ["1.92.0"],
 )
 use_repo(rust, "rust_toolchains")
 
-register_toolchains("@rust_toolchains//:all")
+register_toolchains(
+    "@rust_toolchains//:all",
+    dev_dependency = True,
+)
+
+hermetic_cc = use_extension("@llvm//extensions:toolchain.bzl", "toolchain")
+use_repo(hermetic_cc, "llvm_toolchains")
 
 crate = use_extension("@rules_rust//crate_universe:extension.bzl", "crate")
 crate.spec(
     package = "ahash",
+    repositories = ["rbe_crates"],
     version = "0.8",
 )
 crate.spec(
     package = "anyhow",
+    repositories = ["rbe_crates"],
     version = "1.0",
 )
 crate.spec(
     package = "async-stream",
+    repositories = ["rbe_crates"],
     version = "0.3",
 )
 crate.spec(
     package = "async-trait",
+    repositories = ["rbe_crates"],
     version = "0.1",
 )
 crate.spec(
     package = "base64",
+    repositories = ["rbe_crates"],
     version = "0.22",
 )
 crate.spec(
     features = ["ws"],
     package = "axum",
+    repositories = ["rbe_crates"],
     version = "0.8",
 )
 crate.spec(
     package = "bytes",
+    repositories = ["rbe_crates"],
     version = "1.10",
 )
 crate.spec(
     package = "chrono",
+    repositories = ["rbe_crates"],
     version = "0.4",
 )
 crate.spec(
     package = "crossbeam",
+    repositories = ["rbe_crates"],
     version = "0.8",
 )
 crate.spec(
     features = ["inline"],
     package = "dashmap",
+    repositories = ["rbe_crates"],
     version = "6.1",
 )
 crate.spec(
     package = "fastrand",
+    repositories = ["rbe_crates"],
     version = "2.3",
 )
 crate.spec(
     package = "flate2",
+    repositories = ["rbe_crates"],
     version = "1.0",
 )
 crate.spec(
     package = "futures",
+    repositories = ["rbe_crates"],
     version = "0.3",
 )
 crate.spec(
     package = "hex",
+    repositories = ["rbe_crates"],
     version = "0.4",
 )
 crate.spec(
     package = "jsonwebtoken",
+    repositories = ["rbe_crates"],
     version = "9",
 )
 crate.spec(
     package = "libc",
+    repositories = ["rbe_crates"],
     version = "0.2",
 )
 
@@ -137,27 +150,33 @@ crate.spec(
 crate.spec(
     default_features = False,
     package = "tokio-rustls",
+    repositories = ["rbe_crates"],
     version = "=0.26.5",
 )
 crate.spec(
     features = ["aws"],
     package = "object_store",
+    repositories = ["rbe_crates"],
     version = "0.12",
 )
 crate.spec(
     package = "once_cell",
+    repositories = ["rbe_crates"],
     version = "1.20",
 )
 crate.spec(
     package = "parking_lot",
+    repositories = ["rbe_crates"],
     version = "0.12",
 )
 crate.spec(
     package = "prost",
+    repositories = ["rbe_crates"],
     version = "0.13",
 )
 crate.spec(
     package = "prost-types",
+    repositories = ["rbe_crates"],
     version = "0.13",
 )
 crate.spec(
@@ -169,6 +188,7 @@ crate.spec(
         "stream",
     ],
     package = "reqwest",
+    repositories = ["rbe_crates"],
     version = "0.12",
 )
 crate.spec(
@@ -178,63 +198,85 @@ crate.spec(
         "transport-streamable-http-server",
     ],
     package = "rmcp",
-    version = "3.4",
+    repositories = ["rbe_crates"],
+    version = "=3.7.0",
+)
+crate.spec(
+    package = "rmcp-macros",
+    repositories = ["rbe_crates"],
+    version = "=3.7.0",
 )
 crate.spec(
     features = ["future"],
     package = "moka",
+    repositories = ["rbe_crates"],
     version = "0.12",
 )
 crate.spec(
     features = ["derive"],
     package = "serde",
+    repositories = ["rbe_crates"],
     version = "1.0",
 )
 crate.spec(
     package = "serde_bytes",
+    repositories = ["rbe_crates"],
     version = "0.11",
 )
 crate.spec(
     package = "serde_json",
+    repositories = ["rbe_crates"],
     version = "1.0",
 )
 crate.spec(
     package = "sha2",
+    repositories = ["rbe_crates"],
     version = "0.10",
 )
 crate.spec(
     package = "tempfile",
+    repositories = ["rbe_crates"],
     version = "3.14",
 )
 crate.spec(
     package = "thiserror",
+    repositories = ["rbe_crates"],
     version = "2.0",
 )
 crate.spec(
     features = ["full"],
     package = "tokio",
+    repositories = ["rbe_crates"],
     version = "1.43",
 )
 crate.spec(
     package = "tokio-stream",
+    repositories = ["rbe_crates"],
     version = "0.1",
 )
 crate.spec(
     features = ["io"],
     package = "tokio-util",
+    repositories = ["rbe_crates"],
     version = "0.7",
 )
 crate.spec(
-    features = ["tls"],
+    features = [
+        "tls",
+        "tls-webpki-roots",
+    ],
     package = "tonic",
+    repositories = ["rbe_crates"],
     version = "0.12",
 )
 crate.spec(
     package = "tonic-build",
+    repositories = ["rbe_crates"],
     version = "0.12",
 )
 crate.spec(
     package = "tower",
+    repositories = ["rbe_crates"],
     version = "0.5",
 )
 crate.spec(
@@ -245,47 +287,70 @@ crate.spec(
         "timeout",
     ],
     package = "tower-http",
+    repositories = ["rbe_crates"],
     version = "0.6",
 )
 crate.spec(
     package = "tracing",
+    repositories = ["rbe_crates"],
     version = "0.1",
 )
 crate.spec(
     features = ["env-filter"],
     package = "tracing-subscriber",
+    repositories = ["rbe_crates"],
     version = "0.3",
 )
 crate.spec(
     features = ["v4"],
     package = "uuid",
+    repositories = ["rbe_crates"],
     version = "1.13",
 )
 crate.spec(
     package = "prometheus",
+    repositories = ["rbe_crates"],
     version = "0.13",
 )
 crate.spec(
     package = "sysinfo",
+    repositories = ["rbe_crates"],
     version = "0.33",
 )
 crate.spec(
     package = "include_dir",
+    repositories = ["rbe_crates"],
     version = "0.7",
 )
 crate.spec(
+    package = "rcgen",
+    repositories = ["rbe_crates"],
+    version = "0.13",
+)
+crate.spec(
     package = "mime_guess",
+    repositories = ["rbe_crates"],
     version = "2",
 )
-crate.from_specs(
-    name = "crates",
+crate.spec(
+    package = "tar",
+    repositories = ["rbe_crates"],
+    version = "0.4",
 )
+crate.spec(
+    package = "zstd",
+    repositories = ["rbe_crates"],
+    version = "0.13",
+)
+crate.spec(
+    package = "webpki-root-certs",
+    repositories = ["rbe_crates"],
+    version = "1",
+)
+crate.from_specs(name = "rbe_crates")
 crate.annotation(
-    build_script_env = {
-        "CFLAGS_x86_64_unknown_linux_gnu": "--target=x86_64-linux-gnu -D__DATE__=\"redacted\" -D__TIMESTAMP__=\"redacted\" -D__TIME__=\"redacted\" -fno-lto -fsanitize-undefined-strip-path-components=-1",
-        "CFLAGS_aarch64_unknown_linux_gnu": "--target=aarch64-linux-gnu -D__DATE__=\"redacted\" -D__TIMESTAMP__=\"redacted\" -D__TIME__=\"redacted\" -fno-lto -fsanitize-undefined-strip-path-components=-1",
-    },
     crate = "ring",
+    repositories = ["rbe_crates"],
     rustc_flags = [
         "-C",
         "opt-level=3",
@@ -293,6 +358,7 @@ crate.annotation(
 )
 crate.annotation(
     crate = "tokio",
+    repositories = ["rbe_crates"],
     rustc_flags = [
         "-C",
         "opt-level=3",
@@ -300,6 +366,7 @@ crate.annotation(
 )
 crate.annotation(
     crate = "prost",
+    repositories = ["rbe_crates"],
     rustc_flags = [
         "-C",
         "opt-level=3",
@@ -307,6 +374,7 @@ crate.annotation(
 )
 crate.annotation(
     crate = "serde",
+    repositories = ["rbe_crates"],
     rustc_flags = [
         "-C",
         "opt-level=3",
@@ -314,16 +382,95 @@ crate.annotation(
 )
 crate.annotation(
     crate = "reqwest",
+    repositories = ["rbe_crates"],
     rustc_flags = [
         "-C",
         "opt-level=3",
     ],
 )
-use_repo(crate, "crates")
+use_repo(crate, "rbe_crates")
+
+npm = use_extension("@aspect_rules_js//npm:extensions.bzl", "npm")
+npm.npm_translate_lock(
+    name = "npm_rbe",
+    pnpm_lock = "//ui:pnpm-lock.yaml",
+    verify_node_modules_ignored = "//:.bazelignore",
+)
+use_repo(npm, "npm_rbe")
+
+shadcn = use_extension("@rules_vite//shadcn:extensions.bzl", "shadcn")
+shadcn.components(
+    name = "rbe_shadcn",
+    lock = "//ui:shadcn-lock.json",
+)
+use_repo(shadcn, "rbe_shadcn")
+
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+http_archive(
+    name = "bubblewrap",
+    build_file = "//third_party/bubblewrap:bubblewrap.BUILD.bazel",
+    sha256 = "9760d007363e3abba7c747489910f9f82d9fca53ba3bd3282e396fa3c97a3314",
+    strip_prefix = "bubblewrap-0.12.0",
+    urls = ["https://github.com/containers/bubblewrap/releases/download/v0.12.0/bubblewrap-0.12.0.tar.xz"],
+)
+
+deb_package = use_repo_rule("//third_party/deb:deb.bzl", "deb_package")
+
+deb_package(
+    name = "unzip_linux_amd64",
+    build_file_content = 'exports_files(["usr/bin/unzip"])',
+    sha256 = "b3d9529c34382cc8d2e6cc8299a18536504edbc284b9133ffbe522704865068e",
+    urls = [
+        "https://deb.debian.org/debian/pool/main/u/unzip/unzip_6.0-28_amd64.deb",
+        "https://snapshot.debian.org/archive/debian/20260101T000000Z/pool/main/u/unzip/unzip_6.0-28_amd64.deb",
+    ],
+)
+
+deb_package(
+    name = "unzip_linux_arm64",
+    build_file_content = 'exports_files(["usr/bin/unzip"])',
+    sha256 = "2ab1b850b61f4c5666903827f04e6c6297363868354d0a6c1ff2f5edb106d243",
+    urls = [
+        "https://deb.debian.org/debian/pool/main/u/unzip/unzip_6.0-28_arm64.deb",
+        "https://snapshot.debian.org/archive/debian/20260101T000000Z/pool/main/u/unzip/unzip_6.0-28_arm64.deb",
+    ],
+)
+
+LIBCAP_BUILD = """load("@rules_cc//cc:defs.bzl", "cc_library")
+
+cc_library(
+    name = "libcap",
+    srcs = glob(["usr/lib/*/libcap.a"]),
+    hdrs = ["usr/include/sys/capability.h"],
+    strip_include_prefix = "usr/include",
+    visibility = ["//visibility:public"],
+)
+"""
+
+deb_package(
+    name = "libcap_dev_linux_amd64",
+    build_file_content = LIBCAP_BUILD,
+    sha256 = "897ee64c93b04c4c8eb46551df2277673c1ab95584c765d8d07e3528a6a1c689",
+    urls = [
+        "https://deb.debian.org/debian/pool/main/libc/libcap2/libcap-dev_2.66-4+deb12u3+b1_amd64.deb",
+        "https://snapshot.debian.org/archive/debian/20260508T142210Z/pool/main/libc/libcap2/libcap-dev_2.66-4%2Bdeb12u3%2Bb1_amd64.deb",
+    ],
+)
+
+deb_package(
+    name = "libcap_dev_linux_arm64",
+    build_file_content = LIBCAP_BUILD,
+    sha256 = "02a0ec958b57b00d391da3e8fde468ce5d8d2cf1e8c438b7eb09eead4367072d",
+    urls = [
+        "https://deb.debian.org/debian/pool/main/libc/libcap2/libcap-dev_2.66-4+deb12u3+b1_arm64.deb",
+        "https://snapshot.debian.org/archive/debian/20260508T142210Z/pool/main/libc/libcap2/libcap-dev_2.66-4%2Bdeb12u3%2Bb1_arm64.deb",
+    ],
+)
 
 oci = use_extension("@rules_oci//oci:extensions.bzl", "oci")
 oci.pull(
-    name = "debian_bookworm_slim",
+    name = "rbe_debian_bookworm_slim",
     digest = "sha256:96e378d7e6531ac9a15ad505478fcc2e69f371b10f5cdf87857c4b8188404716",
     image = "docker.io/library/debian",
     platforms = [
@@ -331,9 +478,4 @@ oci.pull(
         "linux/arm64/v8",
     ],
 )
-use_repo(
-    oci,
-    "debian_bookworm_slim",
-    "debian_bookworm_slim_linux_amd64",
-    "debian_bookworm_slim_linux_arm64_v8",
-)
+use_repo(oci, "rbe_debian_bookworm_slim", "rbe_debian_bookworm_slim_linux_amd64", "rbe_debian_bookworm_slim_linux_arm64_v8")

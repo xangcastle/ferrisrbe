@@ -3,15 +3,11 @@ import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import App from "./App";
 import { ThemeProvider } from "./components/theme";
-import { initKeycloak } from "./auth/keycloak";
+import { initAuth } from "./auth/oidc";
 import "./index.css";
 
-initKeycloak()
-  .catch(() => {
-    document.getElementById("root")!.innerHTML =
-      "<p>No fue posible iniciar sesion con Keycloak. Recarga para reintentar.</p>";
-  })
-  .then(() => {
+initAuth().then(
+  () => {
     ReactDOM.createRoot(document.getElementById("root")!).render(
       <React.StrictMode>
         <ThemeProvider>
@@ -21,4 +17,9 @@ initKeycloak()
         </ThemeProvider>
       </React.StrictMode>,
     );
-  });
+  },
+  () => {
+    document.getElementById("root")!.innerHTML =
+      "<p>No fue posible iniciar sesion. Recarga para reintentar.</p>";
+  },
+);

@@ -1,25 +1,21 @@
-startup --host_jvm_args=-Xmx4g
-
-build --symlink_prefix=/
-build --workspace_status_command=oci/get_timestamp.sh
+# FerrisRBE with this directory as the workspace (docs/standalone.md); a site's remote cache or executor goes in user.bazelrc.
+common --incompatible_enable_proto_toolchain_resolution
 build --incompatible_strict_action_env
-build --spawn_strategy=sandboxed,local
-build --show_progress
-build --progress_report_interval=30
-build --color=yes
-build:release --compilation_mode=opt
-build:release --@rules_rust//rust/settings:extra_rustc_flags=-C,opt-level=3,-C,codegen-units=1,-C,embed-bitcode=yes
-build:release --@rules_rust//rust/settings:lto=thin
-build:release --copt=-O3
-build:release --linkopt=-Wl,-O2
-build:dev --compilation_mode=fastbuild
-build:dev --@rules_rust//rust/settings:extra_rustc_flags=-C,opt-level=0,-C,debuginfo=2
-build:debug --compilation_mode=dbg
-build:debug --strip=never
-build:debug --@rules_rust//rust/settings:extra_rustc_flags=-C,debuginfo=2
-
-build:amd64 --platforms=//platforms:linux_amd64
-build:arm64 --platforms=//platforms:linux_arm64
-
-
+build --nolegacy_external_runfiles
 test --test_output=errors
+
+build:linux-arm64 --platforms=//platforms:linux_arm64
+build:linux-arm64 --extra_toolchains=@llvm_toolchains//:all
+
+build:lint --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect,@rules_rust//rust:defs.bzl%rustfmt_aspect
+build:lint --output_groups=clippy_checks,rustfmt_checks
+build:lint --@rules_rust//rust/settings:clippy_flags=-Dwarnings
+build:lint --@rules_rust//rust/settings:clippy.toml=//:clippy.toml
+build:lint --@rules_rust//rust/settings:rustfmt.toml=//:rustfmt.toml
+
+build:remote --extra_execution_platforms=//platforms:linux_arm64_remote
+build:remote --noremote_local_fallback
+build:remote --remote_download_minimal
+test:remote --remote_download_regex=.*\.(xml|log)$
+
+try-import %workspace%/user.bazelrc

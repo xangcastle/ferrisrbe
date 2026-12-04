@@ -1,0 +1,49 @@
+# FerrisRBE prepare: in place of actions/checkout on a warm runner (GitHub ARC with the FerrisRBE runner image).
+# It restores the job's warm generation (ferris-runner job-warm, with sudo, when the runner image sets FERRIS_API_URL)
+# and checks the commit out in $GITHUB_WORKSPACE, the path every later step runs in, with ferris-runner prepare. The
+# generation must have been analyzed in that same path (FERRIS_WORKSPACE of its profile): if the warm-up names another,
+# the step fails rather than let Bazel start cold without saying so.
+# Inputs: job-type is the warm server type (FERRIS_JOB_TYPE of the GitLab runners), empty for a cold checkout; token
+# fetches the commit, read by a credential helper and never written to .git/config.
+name: FerrisRBE prepare
+description: Checks the job out where its warm Bazel server analyzed it.
+inputs:
+  job-type:
+    description: Warm server type of the job; empty checks out cold.
+    required: false
+    default: ""
+  token:
+    description: Token the fetch authenticates with.
+    required: false
+    default: ${{ github.token }}
+  ferris-runner:
+    description: The ferris-runner binary.
+    required: false
+    default: ferris-runner
+outputs:
+  workspace:
+    description: Where the job was checked out.
+    value: ${{ steps.prepare.outputs.workspace }}
+runs:
+  using: composite
+  steps:
+    - id: prepare
+      shell: bash
+      env:
+        FERRIS_JOB_TYPE: ${{ inputs.job-type }}
+        FERRIS_RUNNER: ${{ inputs.ferris-runner }}
+        GITHUB_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        if [[ -n "$FERRIS_JOB_TYPE" && -n "${FERRIS_API_URL:-}" ]]; then
+          JOB_NAME="${JOB_NAME:-$GITHUB_JOB}" REPO_URL="${REPO_URL:-${GITHUB_SERVER_URL%/}/$GITHUB_REPOSITORY}" \
+            sudo -E "$FERRIS_RUNNER" job-warm "$FERRIS_JOB_TYPE" || echo "ferris: no generation for $FERRIS_JOB_TYPE, this job starts cold"
+        fi
+        generation=$(cat /scratch/workspace 2>/dev/null || true)
+        if [[ -n "$generation" && "${generation%/}" != "${GITHUB_WORKSPACE%/}" ]]; then
+          echo "::error::the warm generation was analyzed in $generation, not in $GITHUB_WORKSPACE"
+          exit 1
+        fi
+        ferris_shell=$(FERRIS_WORKSPACE="$GITHUB_WORKSPACE" "$FERRIS_RUNNER" prepare)
+        eval "$ferris_shell"
+        echo "workspace=$PWD" >> "$GITHUB_OUTPUT"

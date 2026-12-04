@@ -47,12 +47,18 @@ const PALETTE = [
   "bg-indigo-400",
 ];
 
-/** The mnemonics that took the most time, each with its color. */
+/** The mnemonics that took the most action time, each with its color. */
 export function mnemonicColors(actions: ProfileAction[]) {
-  const totals = new Map<string, number>();
-  for (const a of actions)
-    totals.set(a.mnemonic, (totals.get(a.mnemonic) ?? 0) + a.duration_ms);
-  const ranked = [...totals.entries()].sort((a, b) => b[1] - a[1]);
+  const totals = new Map<string, { actions: number; total_ms: number }>();
+  for (const a of actions) {
+    const total = totals.get(a.mnemonic) ?? { actions: 0, total_ms: 0 };
+    total.actions += 1;
+    total.total_ms += a.duration_ms;
+    totals.set(a.mnemonic, total);
+  }
+  const ranked = [...totals.entries()].sort(
+    (a, b) => b[1].total_ms - a[1].total_ms,
+  );
   const colors = new Map<string, string>();
   ranked
     .slice(0, PALETTE.length)
@@ -282,7 +288,19 @@ export function CriticalPathList({ profile }: { profile: BuildProfile }) {
   );
 }
 
-/** Total action time per mnemonic, with the colors the Gantt uses. */
+/**
+ * Legends add up the duration of every action, so with actions running in
+ * parallel their times exceed the build's wall time.
+ */
+function SummedTimeNote() {
+  return (
+    <span className="text-muted-foreground">
+      Times are summed over actions that run in parallel.
+    </span>
+  );
+}
+
+/** Actions and summed action time per mnemonic, with the Gantt's colors. */
 export function MnemonicLegend({ actions }: { actions: ProfileAction[] }) {
   const { ranked, color } = useMemo(() => mnemonicColors(actions), [actions]);
   return (
@@ -291,20 +309,22 @@ export function MnemonicLegend({ actions }: { actions: ProfileAction[] }) {
         <span className="size-2 rounded-full bg-primary" />
         critical path
       </span>
-      {ranked.slice(0, 8).map(([mnemonic, ms]) => (
+      {ranked.slice(0, 8).map(([mnemonic, total]) => (
         <span key={mnemonic} className="inline-flex items-center gap-1.5">
           <span className={cn("size-2 rounded-full", color(mnemonic))} />
           <span className="font-mono">{mnemonic}</span>
           <span className="text-muted-foreground tabular-nums">
-            {formatDuration(Math.round(ms))}
+            {total.actions.toLocaleString()} ·{" "}
+            {formatDuration(Math.round(total.total_ms))}
           </span>
         </span>
       ))}
+      <SummedTimeNote />
     </div>
   );
 }
 
-/** Actions and time per executor, with the colors the Gantt uses. */
+/** Actions and summed action time per executor, with the Gantt's colors. */
 export function ExecutorLegend({ profile }: { profile: BuildProfile }) {
   const totals = profile.executors ?? {};
   return (
@@ -326,11 +346,12 @@ export function ExecutorLegend({ profile }: { profile: BuildProfile }) {
           </span>
         );
       })}
+      <SummedTimeNote />
     </div>
   );
 }
 
-/** Actions and time per RBE worker pod, with the colors the Gantt uses. */
+/** Actions and summed action time per RBE worker pod, with the Gantt's colors. */
 export function WorkerLegend({ profile }: { profile: BuildProfile }) {
   const { ranked, color } = useMemo(() => workerColors(profile), [profile]);
   return (
@@ -352,6 +373,7 @@ export function WorkerLegend({ profile }: { profile: BuildProfile }) {
       <span className="text-muted-foreground">
         Grey: not run by an RBE worker.
       </span>
+      <SummedTimeNote />
     </div>
   );
 }

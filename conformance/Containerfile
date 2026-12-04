@@ -18,18 +18,3 @@ RUN arch="$(uname -m | sed 's/aarch64/arm64/')" \
     && sha256sum -c "${name}.sha256" \
     && install -m 0755 "${name}" /usr/local/bin/bazel \
     && rm -f "${name}" "${name}.sha256"
-
-FROM build_env AS recc
-ARG BUILDBOX_VERSION
-RUN apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-        cmake libssl-dev libfuse3-dev uuid-dev \
-        libprotobuf-dev protobuf-compiler \
-        libgrpc-dev libgrpc++-dev protobuf-compiler-grpc \
-        libgtest-dev libgmock-dev libtomlplusplus-dev libabsl-dev \
-        libcurl4-openssl-dev nlohmann-json3-dev \
-    && rm -rf /var/lib/apt/lists/*
-RUN git clone --depth=1 --branch "${BUILDBOX_VERSION}" https://gitlab.com/BuildGrid/buildbox/buildbox.git /tmp/buildbox \
-    && cmake -B /tmp/buildbox/build /tmp/buildbox -DBUILD_TESTING=OFF \
-    && make -C /tmp/buildbox/build -j"$(nproc)" install \
-    && rm -rf /tmp/buildbox

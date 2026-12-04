@@ -1,0 +1,6 @@
+/docs/spikes export-ignore
+/local/ci export-ignore
+/local/ephemeral/blockimg export-ignore
+/local/ephemeral/cross export-ignore
+/local/ephemeral/cross-amd64 export-ignore
+/local/ephemeral/scale export-ignore

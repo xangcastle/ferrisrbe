@@ -1,0 +1,8 @@
+FROM localhost/ferris-foreign:latest
+COPY --chown=1000:1000 home/rc /home/podman/rc
+COPY --chown=1000:1000 home/.cache/bazelisk /home/podman/.cache/bazelisk
+COPY --chown=1000:1000 repo.git /opt/repo.git
+COPY bin/credential_helper /etc/rbe/rbe_credential_helper
+COPY bin/snapshot bin/criu bin/steps.sh /opt/ferris/
+RUN git config --system --add safe.directory '*' && git config --system url./opt/repo.git.insteadOf https://git.e2e.test/foreign && ln -s /opt/ferris/snapshot /usr/local/bin/ferris-runner && ln -s /opt/ferris/criu /usr/local/bin/criu
+ENV BAZELISK_HOME=/home/podman/.cache/bazelisk

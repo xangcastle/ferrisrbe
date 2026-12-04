@@ -31,12 +31,17 @@ function upsertBuild(list: BuildSummary[], build: BuildSummary) {
   );
 }
 
+/** Most running builds the dashboard asks for; the server's page maximum. */
+const RUNNING_LIMIT = 500;
+
 /**
- * First page of builds plus dashboard stats, kept current from the `builds`
- * topic. `loadMore` appends the next page; the server pages by cursor.
+ * First page of builds, every running build and the dashboard stats, kept
+ * current from the `builds` topic. `loadMore` appends the next page; the
+ * server pages by cursor.
  */
 export function useLiveBuilds(pageSize = 50) {
   const [builds, setBuilds] = useState<BuildSummary[]>([]);
+  const [running, setRunning] = useState<BuildSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [stats, setStats] = useState<GlobalStats | null>(null);
@@ -46,11 +51,13 @@ export function useLiveBuilds(pageSize = 50) {
 
   const snapshot = useCallback(async () => {
     try {
-      const [page, statsData] = await Promise.all([
+      const [page, runningPage, statsData] = await Promise.all([
         getBuilds({ limit: pageSize }),
+        getBuilds({ limit: RUNNING_LIMIT, status: "in_progress" }),
         getStats(),
       ]);
       setBuilds(page.builds);
+      setRunning(runningPage.builds);
       setTotal(page.total);
       setNextCursor(page.next_cursor ?? null);
       setStats(statsData);
@@ -87,8 +94,14 @@ export function useLiveBuilds(pageSize = 50) {
     snapshot();
     return live.subscribe("builds", (event: LiveEvent) => {
       if (event.type === "build_updated") {
-        setBuilds((list) => upsertBuild(list, event.build));
-        if (event.build.status !== "in_progress") getStats().then(setStats);
+        const { build } = event;
+        setBuilds((list) => upsertBuild(list, build));
+        setRunning((list) =>
+          build.status === "in_progress"
+            ? upsertBuild(list, build)
+            : list.filter((b) => b.invocation_id !== build.invocation_id),
+        );
+        if (build.status !== "in_progress") getStats().then(setStats);
       } else if (event.type === "resync") {
         snapshot();
       }
@@ -97,6 +110,7 @@ export function useLiveBuilds(pageSize = 50) {
 
   return {
     builds,
+    running,
     total,
     hasMore: nextCursor !== null,
     loadMore,

@@ -1,44 +1,46 @@
 load("@aspect_bazel_lib//lib:tar.bzl", "tar")
 load("@aspect_bazel_lib//lib:transitions.bzl", "platform_transition_filegroup")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_image_index", "oci_load", "oci_push")
-
-IMAGE_REPO = "docker.io/xangcastle/ferris-"
+load(":release.bzl", "release_filegroup")
 
 genrule(
     name = "timestamp_file",
     outs = ["timestamp.txt"],
-    cmd = "bash $(location process_timestamp.sh) $@",
-    stamp = 1,
-    tools = ["process_timestamp.sh"],
-)
-
-genrule(
-    name = "image_tags",
-    outs = ["tags.txt"],
-    cmd = "bash $(location process_tags.sh) $@",
-    stamp = 1,
-    tools = ["process_tags.sh"],
+    cmd = "bash $(location timestamp.sh) $@",
+    stamp = -1,
+    tools = ["timestamp.sh"],
 )
 
 platform_transition_filegroup(
     name = "server.amd64",
-    srcs = ["//:server"],
+    srcs = ["//:ferris-server"],
+    target_platform = "//platforms:linux_amd64",
+)
+
+platform_transition_filegroup(
+    name = "ferris-runner.amd64",
+    srcs = ["//:ferris-runner"],
     target_platform = "//platforms:linux_amd64",
 )
 
 tar(
     name = "server.amd64.layer",
-    srcs = [":server.amd64"],
+    srcs = [
+        ":server.amd64",
+        ":ferris-runner.amd64",
+    ],
     mtree = [
-        "./app/server type=file content=$(execpath :server.amd64)",
+        "./app/ferris-server type=file content=$(execpath :server.amd64)",
+        "./app/server type=link mode=0777 link=ferris-server",
+        "./app/ferris-runner type=file content=$(execpath :ferris-runner.amd64)",
     ],
 )
 
 oci_image(
     name = "server.amd64.image",
-    base = "@debian_bookworm_slim_linux_amd64",
+    base = "@rbe_debian_bookworm_slim_linux_amd64",
     created = ":timestamp_file",
-    entrypoint = ["/app/server"],
+    entrypoint = ["/app/ferris-server"],
     exposed_ports = [
         "9094",
         "8080",
@@ -56,23 +58,34 @@ oci_load(
 
 platform_transition_filegroup(
     name = "server.arm64",
-    srcs = ["//:server"],
+    srcs = ["//:ferris-server"],
+    target_platform = "//platforms:linux_arm64",
+)
+
+platform_transition_filegroup(
+    name = "ferris-runner.arm64",
+    srcs = ["//:ferris-runner"],
     target_platform = "//platforms:linux_arm64",
 )
 
 tar(
     name = "server.arm64.layer",
-    srcs = [":server.arm64"],
+    srcs = [
+        ":server.arm64",
+        ":ferris-runner.arm64",
+    ],
     mtree = [
-        "./app/server type=file content=$(execpath :server.arm64)",
+        "./app/ferris-server type=file content=$(execpath :server.arm64)",
+        "./app/server type=link mode=0777 link=ferris-server",
+        "./app/ferris-runner type=file content=$(execpath :ferris-runner.arm64)",
     ],
 )
 
 oci_image(
     name = "server.arm64.image",
-    base = "@debian_bookworm_slim_linux_arm64_v8",
+    base = "@rbe_debian_bookworm_slim_linux_arm64_v8",
     created = ":timestamp_file",
-    entrypoint = ["/app/server"],
+    entrypoint = ["/app/ferris-server"],
     exposed_ports = [
         "9094",
         "8080",
@@ -97,41 +110,47 @@ oci_image_index(
     visibility = ["//visibility:public"],
 )
 
-oci_push(
-    name = "server.image.push",
-    image = ":server.image.multiplatform",
-    remote_tags = ":image_tags",
-    repository = IMAGE_REPO + "server",
+release_filegroup(
+    name = "server.arm64.image.release",
+    srcs = [":server.arm64.image"],
+    tags = ["manual"],
+    target_platform = "//platforms:linux_arm64",
     visibility = ["//visibility:public"],
 )
 
 oci_push(
-    name = "server.image.arm64.push",
-    image = ":server.arm64.image",
-    remote_tags = ":image_tags",
-    repository = IMAGE_REPO + "server",
-    visibility = ["//visibility:public"],
+    name = "server.arm64.image.push",
+    image = ":server.arm64.image.release",
+    repository = "docker.io/xangcastle/ferris-server",
+    tags = ["manual"],
 )
 
 platform_transition_filegroup(
     name = "worker.amd64",
-    srcs = ["//:worker"],
+    srcs = ["//:ferris-worker"],
     target_platform = "//platforms:linux_amd64",
 )
 
 tar(
     name = "worker.amd64.layer",
-    srcs = [":worker.amd64"],
+    srcs = [
+        ":worker.amd64",
+        "//third_party/bubblewrap:bwrap.linux_amd64",
+        "@unzip_linux_amd64//:usr/bin/unzip",
+    ],
     mtree = [
-        "./app/worker type=file content=$(execpath :worker.amd64)",
+        "./app/ferris-worker type=file content=$(execpath :worker.amd64)",
+        "./app/worker type=link mode=0777 link=ferris-worker",
+        "./usr/bin/bwrap type=file mode=0755 content=$(execpath //third_party/bubblewrap:bwrap.linux_amd64)",
+        "./usr/bin/unzip type=file mode=0755 content=$(execpath @unzip_linux_amd64//:usr/bin/unzip)",
     ],
 )
 
 oci_image(
     name = "worker.amd64.image",
-    base = "@debian_bookworm_slim_linux_amd64",
+    base = "@rbe_debian_bookworm_slim_linux_amd64",
     created = ":timestamp_file",
-    entrypoint = ["/app/worker"],
+    entrypoint = ["/app/ferris-worker"],
     env = {
         "RUST_LOG": "info",
         "WORKER_ID": "",
@@ -155,24 +174,34 @@ oci_load(
 
 platform_transition_filegroup(
     name = "worker.arm64",
-    srcs = ["//:worker"],
+    srcs = ["//:ferris-worker"],
     target_platform = "//platforms:linux_arm64",
-    visibility = ["//local:__pkg__"],
+    visibility = [
+        "//conformance:__pkg__",
+        "//local:__pkg__",
+    ],
 )
 
 tar(
     name = "worker.arm64.layer",
-    srcs = [":worker.arm64"],
+    srcs = [
+        ":worker.arm64",
+        "//third_party/bubblewrap:bwrap.linux_arm64",
+        "@unzip_linux_arm64//:usr/bin/unzip",
+    ],
     mtree = [
-        "./app/worker type=file content=$(execpath :worker.arm64)",
+        "./app/ferris-worker type=file content=$(execpath :worker.arm64)",
+        "./app/worker type=link mode=0777 link=ferris-worker",
+        "./usr/bin/bwrap type=file mode=0755 content=$(execpath //third_party/bubblewrap:bwrap.linux_arm64)",
+        "./usr/bin/unzip type=file mode=0755 content=$(execpath @unzip_linux_arm64//:usr/bin/unzip)",
     ],
 )
 
 oci_image(
     name = "worker.arm64.image",
-    base = "@debian_bookworm_slim_linux_arm64_v8",
+    base = "@rbe_debian_bookworm_slim_linux_arm64_v8",
     created = ":timestamp_file",
-    entrypoint = ["/app/worker"],
+    entrypoint = ["/app/ferris-worker"],
     env = {
         "RUST_LOG": "info",
         "WORKER_ID": "",
@@ -203,18 +232,18 @@ oci_image_index(
     visibility = ["//visibility:public"],
 )
 
-oci_push(
-    name = "worker.image.push",
-    image = ":worker.image.multiplatform",
-    remote_tags = ":image_tags",
-    repository = IMAGE_REPO + "worker",
+release_filegroup(
+    name = "worker.arm64.image.release",
+    srcs = [":worker.arm64.image"],
+    tags = ["manual"],
+    target_platform = "//platforms:linux_arm64",
     visibility = ["//visibility:public"],
 )
 
 oci_push(
-    name = "worker.image.arm64.push",
-    image = ":worker.arm64.image",
-    remote_tags = ":image_tags",
-    repository = IMAGE_REPO + "worker",
-    visibility = ["//visibility:public"],
+    name = "worker.arm64.image.push",
+    image = ":worker.arm64.image.release",
+    repository = "docker.io/xangcastle/ferris-worker",
+    tags = ["manual"],
 )
+

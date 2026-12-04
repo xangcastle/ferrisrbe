@@ -1,0 +1,89 @@
+{{- if .Values.worker.enabled -}}
+{{- $fullname := include "ferrisrbe.fullname" . -}}
+{{- $worker := dict "root" . "component" "worker" -}}
+{{- with .Values.worker -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullname }}-worker
+  labels:
+    {{- include "ferrisrbe.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  {{- if not .autoscale.enabled }}
+  replicas: {{ .replicas }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "ferrisrbe.selector" $worker | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "ferrisrbe.selector" $worker | nindent 8 }}
+    spec:
+      enableServiceLinks: false
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      {{- with .imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: worker
+          image: "{{ .image.repository }}:{{ .image.tag }}"
+          imagePullPolicy: {{ .image.pullPolicy }}
+          env:
+            - name: RUST_LOG
+              value: info
+            - name: SERVER_ENDPOINT
+              value: {{ printf "http://%s:9094" $fullname | quote }}
+            - name: CAS_ENDPOINT
+              value: {{ printf "http://%s-data:9094" $fullname | quote }}
+            - name: MAX_CONCURRENT
+              value: {{ .maxConcurrent | quote }}
+            - name: WORKDIR
+              value: /workspace
+            - name: WORKER_LABELS
+              value: {{ .platform | quote }}
+            - name: RBE_WORKER_NETWORK
+              value: {{ .network | quote }}
+            {{- if $.Values.auth.enabled }}
+            - name: RBE_WORKER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "ferrisrbe.tokensSecret" $ }}
+                  key: worker
+            {{- end }}
+            {{- include "ferrisrbe.env" .env | nindent 12 }}
+            {{- with .extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+      volumes:
+        - name: workspace
+          emptyDir:
+            {{- with .workspace.sizeLimit }}
+            sizeLimit: {{ . }}
+            {{- else }}
+            {}
+            {{- end }}
+{{- end }}
+{{- end }}

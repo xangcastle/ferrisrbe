@@ -1,0 +1,47 @@
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+
+rust_library(
+    name = "storage",
+    srcs = glob(["src/**/*.rs"]),
+    crate_name = "rbe_storage",
+    edition = "2021",
+    proc_macro_deps = [
+        "@rbe_crates//:async-trait",
+    ],
+    visibility = ["//:__subpackages__"],
+    deps = [
+        "//crates/core",
+        "//crates/metrics",
+        "//crates/proto",
+        "@rbe_crates//:ahash",
+        "@rbe_crates//:async-stream",
+        "@rbe_crates//:bytes",
+        "@rbe_crates//:chrono",
+        "@rbe_crates//:dashmap",
+        "@rbe_crates//:futures",
+        "@rbe_crates//:hex",
+        "@rbe_crates//:moka",
+        "@rbe_crates//:object_store",
+        "@rbe_crates//:parking_lot",
+        "@rbe_crates//:prost",
+        "@rbe_crates//:reqwest",
+        "@rbe_crates//:serde",
+        "@rbe_crates//:serde_json",
+        "@rbe_crates//:sha2",
+        "@rbe_crates//:thiserror",
+        "@rbe_crates//:tokio",
+        "@rbe_crates//:tokio-stream",
+        "@rbe_crates//:tonic",
+        "@rbe_crates//:tracing",
+        "@rbe_crates//:uuid",
+    ],
+)
+
+rust_test(
+    name = "storage_test",
+    crate = ":storage",
+    edition = "2021",
+    deps = [
+        "@rbe_crates//:tempfile",
+    ],
+)
