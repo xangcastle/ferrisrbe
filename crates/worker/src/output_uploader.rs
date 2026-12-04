@@ -674,7 +674,9 @@ impl Blobs {
     /// Opens `file` again the way it was hashed, without following any
     /// symlink, and only if it is still the same file of the same size: a
     /// file swapped or rewritten since is an error, never another file's
-    /// content under its digest.
+    /// content under its digest. A replacement that reuses the inode and the
+    /// size passes this check; the CAS, which verifies every digest it
+    /// stores, refuses it.
     async fn reopen(&self, file: &FileRef, digest: DigestInfo) -> CasResult<std::fs::File> {
         let exec_root = self.exec_root.clone();
         let dir = file.dir.clone();
@@ -1167,6 +1169,9 @@ mod tests {
         }
     }
 
+    /// The replacement is written before the original goes, so it cannot
+    /// take the original's inode on any filesystem: `remove_file` and a new
+    /// `write` of the same size let ext4 hand the freed inode over.
     #[tokio::test]
     async fn a_file_replaced_after_it_was_hashed_is_not_sent_under_the_old_digest() {
         let (_cas, uploader) = uploader().await;
@@ -1175,16 +1180,21 @@ mod tests {
         std::fs::write(root.path().join("dist/a"), b"hashed").unwrap();
         let plan = planner(root.path(), "").plan(&[("dist".to_string(), true)]);
 
-        std::fs::remove_file(root.path().join("dist/a")).unwrap();
-        std::fs::write(root.path().join("dist/a"), b"other!").unwrap();
+        std::fs::write(root.path().join("dist/replacement"), b"other!").unwrap();
+        std::fs::rename(
+            root.path().join("dist/replacement"),
+            root.path().join("dist/a"),
+        )
+        .unwrap();
         let failed = uploader.send_missing(&plan.blobs).await;
 
-        let reasons: Vec<&String> = failed.values().collect();
-        assert_eq!(reasons.len(), 1, "{reasons:?}");
-        assert!(
-            reasons[0].contains("changed after it was hashed"),
-            "{reasons:?}"
-        );
+        let hashed = DigestInfo::from_bytes(b"hashed");
+        let [(digest, reason)] = &failed.iter().collect::<Vec<_>>()[..] else {
+            panic!("the replaced file is not sent: {failed:?}");
+        };
+        assert_eq!(*digest, &hashed);
+        assert!(reason.contains("changed after it was hashed"), "{reason}");
+        assert!(!uploader.cas_backend.contains(&hashed).await.unwrap());
     }
 
     #[tokio::test]
