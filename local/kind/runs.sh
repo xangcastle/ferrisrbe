@@ -52,8 +52,8 @@ k patch sts rbe-cache --type strategic -p "$(
 {"spec": {"template": {"spec": {
   "volumes": [{"name": "sandbox-template", "configMap": {"name": "ferris-sandbox-template"}}],
   "containers": [{"name": "rbe-cache",
-    "env": [{"name": "RBE_SANDBOX_POD_TEMPLATE", "value": "/etc/ferris-sandbox/pod.json"},
-            {"name": "RBE_SANDBOX_RUN_RETENTION_SECS", "value": "$retention"}],
+    "env": [{"name": "FERRIS_SANDBOX_POD_TEMPLATE", "value": "/etc/ferris-sandbox/pod.json"},
+            {"name": "FERRIS_SANDBOX_RUN_RETENTION_SECS", "value": "$retention"}],
     "volumeMounts": [{"name": "sandbox-template", "mountPath": "/etc/ferris-sandbox"}]}]
 }}}}
 EOF

@@ -18,9 +18,9 @@ use std::time::{Duration, Instant};
 use tracing::{debug, warn};
 
 /// Environment variable for the L1 cache capacity, in entries.
-pub const ENV_L1_CACHE_CAPACITY: &str = "RBE_L1_CACHE_CAPACITY";
+pub const ENV_L1_CACHE_CAPACITY: &str = "FERRIS_L1_CACHE_CAPACITY";
 /// Environment variable for the L1 cache entry TTL, in seconds.
-pub const ENV_L1_CACHE_TTL_SECS: &str = "RBE_L1_CACHE_TTL_SECS";
+pub const ENV_L1_CACHE_TTL_SECS: &str = "FERRIS_L1_CACHE_TTL_SECS";
 
 const DEFAULT_L1_CAPACITY: usize = 100_000;
 const DEFAULT_L1_TTL_SECS: u64 = 3600;

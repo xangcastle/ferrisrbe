@@ -1,4 +1,4 @@
-//! Agent sandboxes, enabled by `RBE_SANDBOX_POD_TEMPLATE`.
+//! Agent sandboxes, enabled by `FERRIS_SANDBOX_POD_TEMPLATE`.
 //!
 //! An agent harness asks for a sandbox (`POST /api/sandboxes`): a pod from
 //! the template on a CI node, which takes the warm image of the CI job it
@@ -20,9 +20,9 @@
 //! A sandbox never outlives its TTL: the pod carries it as
 //! `activeDeadlineSeconds`, so the kubelet stops it even if the harness and
 //! this server are gone, and the leader deletes the pods that stopped
-//! ([`reap`]), a run's only `RBE_SANDBOX_RUN_RETENTION_SECS` after it ended
+//! ([`reap`]), a run's only `FERRIS_SANDBOX_RUN_RETENTION_SECS` after it ended
 //! so its caller still reads the exit code and the log. At most
-//! `RBE_SANDBOX_MAX` run at once.
+//! `FERRIS_SANDBOX_MAX` run at once.
 //!
 //! The template is a `v1` Pod as JSON, read again on every request; the
 //! server adds a generated name, the labels, the annotations, the deadline
@@ -86,21 +86,21 @@ pub struct SandboxConfig {
 /// pulled the whole generation (16 GB, 95 s) on every new node.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunPlacement {
-    /// `RBE_SANDBOX_RUN_NODE_SELECTOR`: `key=value,...`, replacing the
+    /// `FERRIS_SANDBOX_RUN_NODE_SELECTOR`: `key=value,...`, replacing the
     /// template's.
     pub node_selector: Vec<(String, String)>,
-    /// `RBE_SANDBOX_RUN_TOLERATIONS`: taint keys tolerated with
+    /// `FERRIS_SANDBOX_RUN_TOLERATIONS`: taint keys tolerated with
     /// `NoSchedule`, replacing the template's. The nodes' generation taint
     /// is left out on purpose: a run waits for a warm node.
     pub tolerations: Vec<String>,
-    /// `RBE_SANDBOX_RUN_LABELS`: `key=value,...` set over the template's.
+    /// `FERRIS_SANDBOX_RUN_LABELS`: `key=value,...` set over the template's.
     pub labels: Vec<(String, String)>,
-    /// `RBE_SANDBOX_RUN_MEMORY`: the first container's memory request.
+    /// `FERRIS_SANDBOX_RUN_MEMORY`: the first container's memory request.
     pub memory: Option<String>,
 }
 
 impl RunPlacement {
-    /// `None` unless `RBE_SANDBOX_RUN_NODE_SELECTOR` is set.
+    /// `None` unless `FERRIS_SANDBOX_RUN_NODE_SELECTOR` is set.
     fn from_env(var: impl Fn(&str) -> Option<String>) -> Option<Self> {
         let pairs = |raw: Option<String>| -> Vec<(String, String)> {
             raw.unwrap_or_default()
@@ -109,21 +109,21 @@ impl RunPlacement {
                 .map(|(key, value)| (key.trim().to_string(), value.trim().to_string()))
                 .collect()
         };
-        let node_selector = pairs(var("RBE_SANDBOX_RUN_NODE_SELECTOR"));
+        let node_selector = pairs(var("FERRIS_SANDBOX_RUN_NODE_SELECTOR"));
         if node_selector.is_empty() {
             return None;
         }
         Some(Self {
             node_selector,
-            tolerations: var("RBE_SANDBOX_RUN_TOLERATIONS")
+            tolerations: var("FERRIS_SANDBOX_RUN_TOLERATIONS")
                 .unwrap_or_default()
                 .split(',')
                 .map(str::trim)
                 .filter(|key| !key.is_empty())
                 .map(String::from)
                 .collect(),
-            labels: pairs(var("RBE_SANDBOX_RUN_LABELS")),
-            memory: var("RBE_SANDBOX_RUN_MEMORY"),
+            labels: pairs(var("FERRIS_SANDBOX_RUN_LABELS")),
+            memory: var("FERRIS_SANDBOX_RUN_MEMORY"),
         })
     }
 
@@ -153,28 +153,28 @@ impl RunPlacement {
 }
 
 impl SandboxConfig {
-    /// `None` unless `RBE_SANDBOX_POD_TEMPLATE` names the pod template.
+    /// `None` unless `FERRIS_SANDBOX_POD_TEMPLATE` names the pod template.
     pub fn from_env() -> anyhow::Result<Option<Self>> {
         let var = rbe_core::env::non_empty;
-        let Some(path) = var("RBE_SANDBOX_POD_TEMPLATE") else {
+        let Some(path) = var("FERRIS_SANDBOX_POD_TEMPLATE") else {
             return Ok(None);
         };
         let template = PathBuf::from(&path);
         rbe_kube::read_pod_template(&template)?;
         let namespace = rbe_kube::namespace()?;
         let number = rbe_core::env::checked_or::<u64>;
-        let max_ttl = Duration::from_secs(number("RBE_SANDBOX_MAX_TTL_SECS", 4 * 3600)?);
+        let max_ttl = Duration::from_secs(number("FERRIS_SANDBOX_MAX_TTL_SECS", 4 * 3600)?);
         let default_ttl =
-            Duration::from_secs(number("RBE_SANDBOX_DEFAULT_TTL_SECS", 3600)?).min(max_ttl);
+            Duration::from_secs(number("FERRIS_SANDBOX_DEFAULT_TTL_SECS", 3600)?).min(max_ttl);
         Ok(Some(Self {
             namespace,
             template,
-            max: number("RBE_SANDBOX_MAX", 8)? as usize,
+            max: number("FERRIS_SANDBOX_MAX", 8)? as usize,
             default_ttl,
             max_ttl,
-            port: number("RBE_SANDBOX_PORT", 4096)? as u16,
-            run_retention: Duration::from_secs(number("RBE_SANDBOX_RUN_RETENTION_SECS", 600)?),
-            open: !matches!(var("RBE_AUTH_ENABLED").as_deref(), Some("true" | "1")),
+            port: number("FERRIS_SANDBOX_PORT", 4096)? as u16,
+            run_retention: Duration::from_secs(number("FERRIS_SANDBOX_RUN_RETENTION_SECS", 600)?),
+            open: !matches!(var("FERRIS_AUTH_ENABLED").as_deref(), Some("true" | "1")),
             run_placement: RunPlacement::from_env(var),
         }))
     }
@@ -1012,7 +1012,7 @@ mod tests {
                     "env": [
                         {"name": "CI_JOB_NAME", "value": "stale"},
                         {"name": "LANG", "value": "C.UTF-8"},
-                        {"name": "RBE_CI_TOKEN", "value": "sandbox"},
+                        {"name": "FERRIS_CI_TOKEN", "value": "sandbox"},
                         {"name": "OPENCODE_SERVER_PASSWORD", "value": "agent-password"},
                         {"name": "VIOLET_API_KEY", "value": "model-key"},
                         {"name": "FERRIS_GIT_USER", "valueFrom": {"secretKeyRef": {"name": "ferris-generation-auth", "key": "username"}}},
@@ -1156,7 +1156,7 @@ mod tests {
     fn a_run_drops_what_the_templates_annotation_lists() {
         let mut template = template();
         template["metadata"]["annotations"] = json!({
-            AGENT_ONLY_ANNOTATION: r#"{"volumes": ["scratch"], "env": ["LANG", "RBE_*"]}"#
+            AGENT_ONLY_ANNOTATION: r#"{"volumes": ["scratch"], "env": ["LANG", "FERRIS_*"]}"#
         });
         let mut run = request();
         run.command = Some(vec!["bazel".into(), "test".into()]);
@@ -1173,7 +1173,7 @@ mod tests {
         assert_eq!(names(&spec["containers"][0]["volumeMounts"]), ["coder"]);
         let env = names(&spec["containers"][0]["env"]);
         assert!(!env.contains(&"LANG".to_string()));
-        assert!(!env.contains(&"RBE_CI_TOKEN".to_string()));
+        assert!(!env.contains(&"FERRIS_CI_TOKEN".to_string()));
         assert!(env.contains(&"OPENCODE_SERVER_PASSWORD".to_string()));
         assert!(env.contains(&"VIOLET_API_KEY".to_string()));
     }
@@ -1214,7 +1214,7 @@ mod tests {
         let env = names(&spec["containers"][0]["env"]);
         assert!(!env.contains(&"OPENCODE_SERVER_PASSWORD".to_string()));
         assert!(!env.contains(&"VIOLET_API_KEY".to_string()));
-        assert!(env.contains(&"RBE_CI_TOKEN".to_string()));
+        assert!(env.contains(&"FERRIS_CI_TOKEN".to_string()));
         assert!(env.contains(&"LANG".to_string()));
     }
 
@@ -1244,7 +1244,7 @@ mod tests {
             .iter()
             .all(|name| !env(&run).contains(&name.to_string())));
         assert!(env(&run).contains(&"FERRIS_SANDBOX_GIT_URL".to_string()));
-        assert!(env(&run).contains(&"RBE_CI_TOKEN".to_string()));
+        assert!(env(&run).contains(&"FERRIS_CI_TOKEN".to_string()));
 
         let mut from_gitlab = request();
         from_gitlab.command = Some(vec!["git".into(), "log".into()]);
@@ -1264,12 +1264,12 @@ mod tests {
     fn a_run_goes_to_the_ci_nodes_as_a_ci_job_pod_and_an_agent_stays() {
         let env = |key: &str| {
             match key {
-                "RBE_SANDBOX_RUN_NODE_SELECTOR" => {
+                "FERRIS_SANDBOX_RUN_NODE_SELECTOR" => {
                     Some("workload=ci-ephemeral, kubernetes.io/arch=arm64")
                 }
-                "RBE_SANDBOX_RUN_TOLERATIONS" => Some("ci-ephemeral"),
-                "RBE_SANDBOX_RUN_LABELS" => Some("app=gitlab-ci-ephemeral-job"),
-                "RBE_SANDBOX_RUN_MEMORY" => Some("9Gi"),
+                "FERRIS_SANDBOX_RUN_TOLERATIONS" => Some("ci-ephemeral"),
+                "FERRIS_SANDBOX_RUN_LABELS" => Some("app=gitlab-ci-ephemeral-job"),
+                "FERRIS_SANDBOX_RUN_MEMORY" => Some("9Gi"),
                 _ => None,
             }
             .map(String::from)

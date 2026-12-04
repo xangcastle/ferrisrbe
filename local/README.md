@@ -38,14 +38,14 @@ bazel --output_base=$HOME/.cache/ferrisrbe-local/output_base \
   `FERRIS_LOCAL_WORKER_LABELS` its labels (`os=linux,arch=arm64`), as
   [`conformance/`](../conformance/README.md) does.
 - Each action runs under the worker image's bwrap
-  (`//third_party/bubblewrap`), as in production (`RBE_WORKER_SANDBOX=bwrap`);
+  (`//third_party/bubblewrap`), as in production (`FERRIS_WORKER_SANDBOX=bwrap`);
   `FERRIS_LOCAL_SANDBOX=off` runs them directly.
 - The worker gives actions network unless `FERRIS_LOCAL_NETWORK=off`, the
-  `RBE_WORKER_NETWORK` of production; a `Network` exec property (`on`/`off`)
+  `FERRIS_WORKER_NETWORK` of production; a `Network` exec property (`on`/`off`)
   overrides it per action.
 - The container runs without a seccomp profile or SELinux label, as an EKS
   pod does. `FERRIS_LOCAL_CGROUPS` (`auto` by default, `off`, `required`)
-  is the worker's `RBE_WORKER_CGROUPS`: each action in a cgroup of its own,
+  is the worker's `FERRIS_WORKER_CGROUPS`: each action in a cgroup of its own,
   all of them sharing the container's memory limit minus 1 GiB.
   `FERRIS_LOCAL_MEMORY` (e.g. `3g`) sets that limit, so an action that runs
   out of memory can be told from one that takes the whole worker down.
@@ -63,13 +63,13 @@ without it and run the same build against each.
 
 With `//local:up` running, the vite dev server serves `ui/src` live on
 `http://localhost:5173` and proxies `/api` (and its websocket) to the local
-server; `RBE_API_URL` points it elsewhere:
+server; `FERRIS_API_URL` points it elsewhere:
 
 ```bash
-RBE_OIDC_ISSUER=http://localhost:8080/realms/ferris RBE_OIDC_CLIENT_ID=ferris-rbe-ui bazel run //ui:dev
+FERRIS_OIDC_ISSUER=http://localhost:8080/realms/ferris FERRIS_OIDC_CLIENT_ID=ferris-rbe-ui bazel run //ui:dev
 ```
 
-`RBE_OIDC_ISSUER` and `RBE_OIDC_CLIENT_ID` fill the same env-config the server
+`FERRIS_OIDC_ISSUER` and `FERRIS_OIDC_CLIENT_ID` fill the same env-config the server
 injects in production; the client has to accept `http://localhost:5173/` as a
 redirect and a post-logout redirect URI ([docs/oidc.md](../docs/oidc.md)).
 

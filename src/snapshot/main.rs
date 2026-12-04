@@ -45,10 +45,10 @@ USAGE:
   ferris-runner unpack <OUTPUT_USER_ROOT> <IMAGES_DIR>
       decompress its dumps once, for every pod that resumes with --images
   ferris-runner reserve-pids   run before Bazel starts a server that is dumped later
-  ferris-runner get           Bazel credential helper: RBE_CI_TOKEN as a bearer token
+  ferris-runner get           Bazel credential helper: FERRIS_CI_TOKEN as a bearer token
   ferris-runner prepare
       check the CI job out as its user, add its build metadata (FERRIS_JOB_METADATA=off skips them),
-      a credential helper for FerrisRBE's hosts (FERRIS_JOB_RBE_HOSTS or RBE_ENDPOINT's; FERRIS_JOB_CREDENTIALS=off skips it) and
+      a credential helper for FerrisRBE's hosts (FERRIS_JOB_RBE_HOSTS or FERRIS_ENDPOINT's; FERRIS_JOB_CREDENTIALS=off skips it) and
       --nowatchfs when due to FERRIS_JOB_BAZELRC (~/.bazelrc); prints the `cd` for eval \"$(ferris-runner prepare)\"
   ferris-runner prepare --print
       the CI job this environment describes (forge, profile, commit, ref, clone URL)
@@ -95,11 +95,13 @@ USAGE:
   a child.
 
 ENV:
-  RBE_ENDPOINT   gRPC endpoint of FerrisRBE (required by the commands that reach it)
-  RBE_TOKEN      bearer token; RBE_TOKEN_ENV names another variable to read it from
-  RBE_INSTANCE   REAPI instance name (default empty)
-  RBE_API_URL    HTTP API of the server (e.g. https://rbe.example.com): image pull
-                 then reads the chunks straight from S3";
+  FERRIS_ENDPOINT   gRPC endpoint of FerrisRBE (required by the commands that reach it)
+  FERRIS_TOKEN      bearer token; FERRIS_TOKEN_ENV names another variable to read it from
+  FERRIS_INSTANCE   REAPI instance name (default empty)
+  FERRIS_API_URL    HTTP API of the server (e.g. https://rbe.example.com): image pull
+                    then reads the chunks straight from S3
+  Each FERRIS_* variable is read under its former RBE_* name too, with a
+  warning, for one more release.";
 
 const ZSTD_LEVEL: i32 = 3;
 
@@ -166,11 +168,11 @@ where
     }
 }
 
-/// The gRPC endpoint in `RBE_ENDPOINT`; there is no default server to fall
+/// The gRPC endpoint in `FERRIS_ENDPOINT`; there is no default server to fall
 /// back to.
 fn endpoint(configured: Option<String>) -> Result<String> {
     configured.context(
-        "RBE_ENDPOINT is not set: it names the gRPC endpoint of FerrisRBE, e.g. https://rbe-grpc.example.com",
+        "FERRIS_ENDPOINT is not set: it names the gRPC endpoint of FerrisRBE, e.g. https://rbe-grpc.example.com",
     )
 }
 
@@ -184,8 +186,9 @@ struct Remote {
 
 impl Remote {
     async fn connect() -> Result<Self> {
-        let endpoint = endpoint(rbe_core::env::non_empty("RBE_ENDPOINT"))?;
-        let token_env = std::env::var("RBE_TOKEN_ENV").unwrap_or_else(|_| "RBE_TOKEN".to_string());
+        let endpoint = endpoint(rbe_core::env::non_empty("FERRIS_ENDPOINT"))?;
+        let token_env =
+            rbe_core::env::var("FERRIS_TOKEN_ENV").unwrap_or_else(|_| "FERRIS_TOKEN".to_string());
         let token = rbe_core::env::non_empty(&token_env);
         let auth = BearerAuth::new(token.as_deref()).map_err(anyhow::Error::msg)?;
         let cas = GrpcCasBackend::new(&endpoint, auth.clone())
@@ -200,9 +203,9 @@ impl Remote {
         Ok(Self {
             cas: Arc::new(cas),
             action_cache: ActionCacheClient::with_interceptor(channel, auth),
-            instance: std::env::var("RBE_INSTANCE").unwrap_or_default(),
+            instance: rbe_core::env::var("FERRIS_INSTANCE").unwrap_or_default(),
             token,
-            api_url: rbe_core::env::non_empty("RBE_API_URL")
+            api_url: rbe_core::env::non_empty("FERRIS_API_URL")
                 .map(|url| url.trim_end_matches('/').to_string()),
         })
     }
@@ -359,12 +362,12 @@ async fn run() -> Result<()> {
 
 /// `ferris-runner get`: Bazel's credential helper protocol, so the binary itself
 /// can be a replay's `--credential_helper`. The request on stdin is drained;
-/// every FerrisRBE host gets `RBE_CI_TOKEN` as a bearer token, or nothing.
+/// every FerrisRBE host gets `FERRIS_CI_TOKEN` as a bearer token, or nothing.
 fn credential_helper_get() -> Result<()> {
     std::io::copy(&mut std::io::stdin(), &mut std::io::sink())?;
     println!(
         "{}",
-        credentials(rbe_core::env::non_empty("RBE_CI_TOKEN").as_deref())
+        credentials(rbe_core::env::non_empty("FERRIS_CI_TOKEN").as_deref())
     );
     Ok(())
 }
@@ -624,7 +627,7 @@ mod tests {
     #[test]
     fn without_rbe_endpoint_no_server_is_assumed() {
         let error = endpoint(None).unwrap_err().to_string();
-        assert!(error.contains("RBE_ENDPOINT"), "{error}");
+        assert!(error.contains("FERRIS_ENDPOINT"), "{error}");
         assert_eq!(
             endpoint(Some("http://rbe:9094".into())).unwrap(),
             "http://rbe:9094"

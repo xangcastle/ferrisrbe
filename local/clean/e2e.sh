@@ -91,7 +91,7 @@ check "a build with a wrong token" "$(reject wrong)" refused
 check "a worker's token is not a client's" "$(reject "$(secret worker)")" refused
 check "the API without a token" "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:31080/api/bes/stats)" 401
 
-selector=$(k get sts ferrisrbe -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="RBE_LEADER_POD_SELECTOR")].value}')
+selector=$(k get sts ferrisrbe -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="FERRIS_LEADER_POD_SELECTOR")].value}')
 check "the election's pod selector picks the two replicas" "$(k get pods -l "$selector" -o name | grep -c . || true)" 2
 leader() { k get pods -l app.kubernetes.io/component=server,role=leader -o jsonpath='{.items[0].metadata.name}' 2> /dev/null; }
 before=$(leader)

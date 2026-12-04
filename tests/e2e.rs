@@ -149,25 +149,25 @@ async fn start_server_on(
     }
     if let Some(token) = token {
         server
-            .env("RBE_GRPC_AUTH_ENABLED", "true")
-            .env("RBE_AUTH_STATIC_TOKENS", token)
+            .env("FERRIS_GRPC_AUTH_ENABLED", "true")
+            .env("FERRIS_AUTH_STATIC_TOKENS", token)
             .env(
-                "RBE_AUTH_WORKER_TOKENS",
+                "FERRIS_AUTH_WORKER_TOKENS",
                 format!("{token}{WORKER_TOKEN_SUFFIX}"),
             );
     }
     if let Some(tls) = tls {
         server
-            .env("RBE_TLS_CERT", &tls.cert)
-            .env("RBE_TLS_KEY", &tls.key);
+            .env("FERRIS_TLS_CERT", &tls.cert)
+            .env("FERRIS_TLS_KEY", &tls.key);
     }
     let mut server = server
         .envs(env.iter().copied())
-        .env("RBE_BIND_ADDRESS", "127.0.0.1")
-        .env("RBE_PORT", grpc_port.to_string())
-        .env("RBE_HTTP_PORT", http_port.to_string())
-        .env("RBE_CACHE_DIR", dir.path().join("cache"))
-        .env("RBE_BES_DATA_DIR", dir.path().join("bes"))
+        .env("FERRIS_BIND_ADDRESS", "127.0.0.1")
+        .env("FERRIS_PORT", grpc_port.to_string())
+        .env("FERRIS_HTTP_PORT", http_port.to_string())
+        .env("FERRIS_CACHE_DIR", dir.path().join("cache"))
+        .env("FERRIS_BES_DATA_DIR", dir.path().join("bes"))
         .env("RUST_LOG", "info")
         .stdout(log_file(dir, "server.log"))
         .stderr(log_file(dir, "server.err"))
@@ -233,7 +233,7 @@ impl Cluster {
     }
 
     /// A cluster whose server serves TLS with a self-signed certificate the
-    /// worker trusts through `RBE_TLS_CA_CERT`.
+    /// worker trusts through `FERRIS_TLS_CA_CERT`.
     async fn start_with_tls() -> Self {
         Self::start_configured(None, None, None, Some(&TestTls::localhost())).await
     }
@@ -264,22 +264,25 @@ impl Cluster {
             worker.env("LLVM_PROFILE_FILE", profile);
         }
         if let Some(token) = token {
-            worker.env("RBE_WORKER_TOKEN", format!("{token}{WORKER_TOKEN_SUFFIX}"));
+            worker.env(
+                "FERRIS_WORKER_TOKEN",
+                format!("{token}{WORKER_TOKEN_SUFFIX}"),
+            );
         }
         if let Some(max_concurrent) = max_concurrent {
-            worker.env("MAX_CONCURRENT", max_concurrent.to_string());
+            worker.env("FERRIS_MAX_CONCURRENT", max_concurrent.to_string());
         }
         if let Some(labels) = labels {
-            worker.env("WORKER_LABELS", labels);
+            worker.env("FERRIS_WORKER_LABELS", labels);
         }
         if let Some(tls) = tls {
-            worker.env("RBE_TLS_CA_CERT", &tls.cert);
+            worker.env("FERRIS_TLS_CA_CERT", &tls.cert);
         }
         let worker_process = worker
-            .env("SERVER_ENDPOINT", &endpoint)
-            .env("CAS_ENDPOINT", &endpoint)
-            .env("WORKDIR", dir.path().join("work"))
-            .env("WORKER_ID", "e2e-worker")
+            .env("FERRIS_SERVER_ENDPOINT", &endpoint)
+            .env("FERRIS_CAS_ENDPOINT", &endpoint)
+            .env("FERRIS_WORKDIR", dir.path().join("work"))
+            .env("FERRIS_WORKER_ID", "e2e-worker")
             .env("RUST_LOG", "info")
             .stdout(log_file(&dir, "worker.log"))
             .stderr(log_file(&dir, "worker.err"))
@@ -1157,8 +1160,8 @@ async fn zstd_blobs_are_stored_once_whatever_form_they_travel_in() {
 async fn snapshot(cluster: &Cluster, token: &str, args: &[&str]) -> std::process::Output {
     tokio::process::Command::new(binary("RBE_SNAPSHOT_BIN"))
         .args(args)
-        .env("RBE_ENDPOINT", &cluster.endpoint)
-        .env("RBE_TOKEN", token)
+        .env("FERRIS_ENDPOINT", &cluster.endpoint)
+        .env("FERRIS_TOKEN", token)
         .output()
         .await
         .unwrap()
@@ -1208,9 +1211,9 @@ async fn a_block_image_pushed_twice_uploads_its_chunks_once_and_pulls_back_spars
             "e2e/vol",
             target.to_str().unwrap(),
         ])
-        .env("RBE_ENDPOINT", &cluster.endpoint)
-        .env("RBE_TOKEN", "image-token")
-        .env("RBE_API_URL", "http://127.0.0.1:1")
+        .env("FERRIS_ENDPOINT", &cluster.endpoint)
+        .env("FERRIS_TOKEN", "image-token")
+        .env("FERRIS_API_URL", "http://127.0.0.1:1")
         .output()
         .await
         .unwrap();
@@ -1272,9 +1275,9 @@ async fn a_pull_copies_the_chunks_it_shares_with_its_base_and_fetches_the_rest()
     let run = move |args: Vec<String>| async move {
         let output = tokio::process::Command::new(binary("RBE_SNAPSHOT_BIN"))
             .args(&args)
-            .env("RBE_ENDPOINT", endpoint)
-            .env("RBE_TOKEN", "image-token")
-            .envs((args[1] == "pull").then_some(("RBE_API_URL", "http://127.0.0.1:1")))
+            .env("FERRIS_ENDPOINT", endpoint)
+            .env("FERRIS_TOKEN", "image-token")
+            .envs((args[1] == "pull").then_some(("FERRIS_API_URL", "http://127.0.0.1:1")))
             .output()
             .await
             .unwrap();
@@ -1509,7 +1512,7 @@ async fn eventually(what: &str, mut done: impl FnMut() -> bool) {
 #[tokio::test]
 async fn the_probes_and_metrics_answer_with_the_proxy_disabled() {
     let dir = tempfile::tempdir().unwrap();
-    let (_server, http_port) = start_bes_server(&dir, &[("RBE_PROXY_ENABLED", "false")]).await;
+    let (_server, http_port) = start_bes_server(&dir, &[("FERRIS_PROXY_ENABLED", "false")]).await;
 
     let health = http_get(http_port, "/healthz").await;
     assert!(health.starts_with("HTTP/1.0 200"), "{health}");
@@ -1537,8 +1540,8 @@ async fn the_bes_size_cap_evicts_the_oldest_builds_and_its_floor_outlives_a_rest
         .map(|(id, hours_ago)| write_finished_build(&bes, id, hours_ago))
         .collect();
     let env = [
-        ("RBE_BES_MAX_SIZE_GB", "0.0033"),
-        ("RBE_BES_RETENTION_INTERVAL_SECS", "1"),
+        ("FERRIS_BES_MAX_SIZE_GB", "0.0033"),
+        ("FERRIS_BES_RETENTION_INTERVAL_SECS", "1"),
     ];
 
     let (server, http_port) = start_bes_server(&dir, &env).await;
@@ -1575,7 +1578,7 @@ async fn the_bes_size_cap_evicts_the_oldest_builds_and_its_floor_outlives_a_rest
     drop(server);
 
     write_finished_build(&bes, "late-old", 60);
-    let (_server, _) = start_bes_server(&dir, &[("RBE_BES_RETENTION_INTERVAL_SECS", "1")]).await;
+    let (_server, _) = start_bes_server(&dir, &[("FERRIS_BES_RETENTION_INTERVAL_SECS", "1")]).await;
     eventually(
         "the persisted floor removes a build that ended before it",
         || !bes.join("late-old").exists(),
@@ -1705,10 +1708,14 @@ async fn the_cas_client_reads_hundreds_of_blobs_at_once_from_a_server_that_sheds
     use rbe_storage::cas::CasBackend;
 
     let dir = tempfile::TempDir::new().unwrap();
-    let (_server, endpoint, channel, _) =
-        start_server(&dir, None, None, &[("RBE_HTTP2_ADAPTIVE_WINDOW", "true")])
-            .await
-            .unwrap();
+    let (_server, endpoint, channel, _) = start_server(
+        &dir,
+        None,
+        None,
+        &[("FERRIS_HTTP2_ADAPTIVE_WINDOW", "true")],
+    )
+    .await
+    .unwrap();
     let (small, large) = upload_read_load(channel).await;
 
     let client = GrpcCasBackend::new(&endpoint, BearerAuth::default())

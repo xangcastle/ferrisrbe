@@ -75,7 +75,7 @@ How it works today:
   running first and, within a tenant, invocations by
   `(running + 1) * 2^(priority / 100)`; one invocation is first in, first
   out. Identical actions in flight merge.
-- **Placement.** A worker has `MAX_CONCURRENT` slots (16 in production) and
+- **Placement.** A worker has `FERRIS_MAX_CONCURRENT` slots (16 in production) and
   takes any action whose labels it carries, the least busy worker first. An
   action no idle worker matches goes back to the front of its queue without
   holding up the ones behind it.

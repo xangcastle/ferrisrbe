@@ -37,7 +37,7 @@ pub struct WorkAssignment {
 /// Network access an action asked for with the `Network` platform property.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum NetworkPolicy {
-    /// No `Network` property: the worker's `RBE_WORKER_NETWORK` decides.
+    /// No `Network` property: the worker's `FERRIS_WORKER_NETWORK` decides.
     #[default]
     WorkerDefault,
     /// `Network=off`: loopback only.

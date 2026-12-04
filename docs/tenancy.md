@@ -3,8 +3,8 @@
 One FerrisRBE deployment can serve organizations that must not see each
 other's work. A tenant is a group of the OIDC issuer ([oidc.md](oidc.md));
 every gRPC call and HTTP request acts for one tenant of its caller, and an
-operator role sees them all. Off by default: without `RBE_TENANT_GROUP_PREFIX`
-or `RBE_TENANT_GROUPS` every call acts for one shared namespace, as before
+operator role sees them all. Off by default: without `FERRIS_TENANT_GROUP_PREFIX`
+or `FERRIS_TENANT_GROUPS` every call acts for one shared namespace, as before
 tenants existed.
 
 ## What is kept apart
@@ -29,29 +29,29 @@ What a tenant can learn from it is whether a digest exists, through
 
 1. **The issuer.** Tenant names are lowercase letters, digits, `-`, `_` and
    `.`, up to 63 characters, starting with a letter or digit. A group becomes
-   a tenant by its name, after `RBE_TENANT_GROUP_PREFIX`, or one by one in
-   `RBE_TENANT_GROUPS` (`<group>=<tenant>,...`); other groups are ignored.
+   a tenant by its name, after `FERRIS_TENANT_GROUP_PREFIX`, or one by one in
+   `FERRIS_TENANT_GROUPS` (`<group>=<tenant>,...`); other groups are ignored.
    Entries that do not parse are logged at start and skipped; tenancy stays on
    even when none parses, so a typo refuses everyone but the operators.
    Give the platform operators a role, e.g. `ferrisrbe-admin`, in the claim
-   `RBE_OIDC_ROLES_CLAIM` reads.
+   `FERRIS_OIDC_ROLES_CLAIM` reads.
    - Keycloak: groups `/tenants/<tenant>`, and a mapper of type Group
      Membership on the users' client with Full group path on, Add to access
      token on and token claim name `groups`; the operators get a realm role.
    - Okta: groups such as `ferris-<tenant>` in the `groups` claim, and
-     `RBE_TENANT_GROUP_PREFIX=ferris-`.
+     `FERRIS_TENANT_GROUP_PREFIX=ferris-`.
    - Entra ID: the `groups` claim carries object ids, so name each in
-     `RBE_TENANT_GROUPS`; the operators get an app role.
+     `FERRIS_TENANT_GROUPS`; the operators get an app role.
 2. **Server** (`rbe-cache`), with gRPC and HTTP auth already on
-   (`RBE_GRPC_AUTH_ENABLED`, `RBE_AUTH_ENABLED`):
-   - `RBE_TENANT_GROUP_PREFIX=/tenants/` (Keycloak), or `RBE_TENANT_GROUPS`
-   - `RBE_TENANT_OPERATOR_ROLE=ferrisrbe-admin`
-   - `RBE_AUTH_STATIC_TOKENS` entries become `<tenant>:<token>`. A static token
+   (`FERRIS_GRPC_AUTH_ENABLED`, `FERRIS_AUTH_ENABLED`):
+   - `FERRIS_TENANT_GROUP_PREFIX=/tenants/` (Keycloak), or `FERRIS_TENANT_GROUPS`
+   - `FERRIS_TENANT_OPERATOR_ROLE=ferrisrbe-admin`
+   - `FERRIS_AUTH_STATIC_TOKENS` entries become `<tenant>:<token>`. A static token
      without a tenant is refused on every call that acts for a tenant (Action
      Cache, Execution, `FetchBlob`, BES) and sees nothing in the API; the CAS,
      shared by content, still serves it. The server logs how many there are at
      startup.
-   - `RBE_AUTH_WORKER_TOKENS` may name a tenant the same way (see below); a
+   - `FERRIS_AUTH_WORKER_TOKENS` may name a tenant the same way (see below); a
      worker token without one stays a worker of the platform.
 3. **Bazel.** A user of one tenant changes nothing. A user of several chooses
    with `--remote_instance_name=<tenant>` and `--bes_instance_name=<tenant>`;
@@ -65,7 +65,7 @@ still see it, tenant members do not.
 
 A tenant can bring its own workers, e.g. a Mac for iOS builds or machines
 in its own network. Give each a worker token listed as `<tenant>:<token>` in
-`RBE_AUTH_WORKER_TOKENS`, and set the token alone as `RBE_WORKER_TOKEN` on
+`FERRIS_AUTH_WORKER_TOKENS`, and set the token alone as `FERRIS_WORKER_TOKEN` on
 the worker. The server binds the worker to that tenant from its credential,
 not from the labels it declares: it receives that tenant's actions only, so
 no other organization's sources ever reach a machine a tenant controls.
@@ -81,7 +81,7 @@ within a tenant the invocation with the fewest (weighted by
 share of the platform's workers, not one per build; its builds split that
 share.
 
-`RBE_TENANT_MAX_RUNNING` caps the actions a tenant runs at once:
+`FERRIS_TENANT_MAX_RUNNING` caps the actions a tenant runs at once:
 comma-separated `tenant=n` entries and `*=n` for every other tenant, e.g.
 `*=128,acme=32`. A tenant at its cap keeps its actions queued, the others go
 first, and it resumes as its actions finish. The shared namespace, the

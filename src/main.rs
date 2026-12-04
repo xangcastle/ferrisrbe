@@ -1,7 +1,7 @@
 //! `server`: the FerrisRBE process, serving every REAPI and BES endpoint
 //! plus the embedded web UI built into `RBE_UI_DIST`.
 //!
-//! Configuration comes from `RBE_*` environment variables (see
+//! Configuration comes from `FERRIS_*` environment variables (see
 //! [`RbeServerConfig::from_env`]); log filtering follows `RUST_LOG`,
 //! defaulting to `info`.
 

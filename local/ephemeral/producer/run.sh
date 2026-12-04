@@ -70,8 +70,8 @@ log "S3 at $s3"
 
 rm -rf "$dir/server"
 mkdir -p "$dir/server"
-RBE_BIND_ADDRESS=0.0.0.0 RBE_PORT=$grpc_port RBE_HTTP_PORT=$http_port RBE_CACHE_DIR="$dir/server/cache" \
-  RBE_BES_DATA_DIR="$dir/server/bes" RBE_CAS_S3_BUCKET=cas RBE_CAS_S3_PREFIX=local/ AWS_ENDPOINT=$s3 AWS_ALLOW_HTTP=true \
+FERRIS_BIND_ADDRESS=0.0.0.0 FERRIS_PORT=$grpc_port FERRIS_HTTP_PORT=$http_port FERRIS_CACHE_DIR="$dir/server/cache" \
+  FERRIS_BES_DATA_DIR="$dir/server/bes" FERRIS_CAS_S3_BUCKET=cas FERRIS_CAS_S3_PREFIX=local/ AWS_ENDPOINT=$s3 AWS_ALLOW_HTTP=true \
   AWS_ACCESS_KEY_ID=ferris AWS_SECRET_ACCESS_KEY=ferris-secret AWS_REGION=us-east-1 RUST_LOG=warn \
   "$dir/bin/server" > "$dir/server/log" 2>&1 &
 server=$!
@@ -100,8 +100,8 @@ log "profiles: $(api /api/warm-profiles | jq -c '[.profiles[] | {id, command, wo
 
 pod run -d --name ferris-producer-0 --privileged --user root -v /dev:/dev -v "$vm_dir/ferris:/var/lib/ferris:z" -v "$vm_dir/repo.git:$repo.git:ro,z" \
   -v "$dir/bin/snapshot:/usr/local/bin/ferris-runner:ro" \
-  -e POD_NAME=ferris-producer-0 -e FERRIS_API_URL="http://$host:$http_port" -e RBE_ENDPOINT="http://$host:$grpc_port" \
-  -e RBE_TOKEN_ENV=RBE_CI_TOKEN -e RBE_CI_TOKEN=local -e FERRIS_ORIGINS=$repo -e FERRIS_BES_BACKEND="grpc://$host:$grpc_port" \
+  -e POD_NAME=ferris-producer-0 -e FERRIS_API_URL="http://$host:$http_port" -e FERRIS_ENDPOINT="http://$host:$grpc_port" \
+  -e FERRIS_TOKEN_ENV=FERRIS_CI_TOKEN -e FERRIS_CI_TOKEN=local -e FERRIS_ORIGINS=$repo -e FERRIS_BES_BACKEND="grpc://$host:$grpc_port" \
   -e FERRIS_INTERVAL=20 -e FERRIS_IDLE_GC_SECONDS=5 -e FERRIS_POOL_SIZE=20G -e FERRIS_SCRATCH=/var/lib/ferris/scratch \
   "$image" /usr/local/bin/ferris-runner produce > /dev/null
 job_script="ferris-runner job-warm build && cd \$(cat /scratch/workspace) &&
@@ -113,8 +113,8 @@ job() {
   pod run --rm --privileged --user root --network "${2:-host}" -v /dev:/dev -v "$vm_dir/node:/var/lib/ferris:ro,z" \
     -v "$vm_dir/central:/var/lib/ferris-central:z" -v "$dir/bin/snapshot:/usr/local/bin/ferris-runner:ro" \
     --mount type=tmpfs,destination=/scratch,tmpfs-size=4g \
-    -e FERRIS_API_URL="http://$host:$http_port" -e RBE_ENDPOINT="http://$host:$grpc_port" -e RBE_TOKEN_ENV=RBE_CI_TOKEN \
-    -e RBE_CI_TOKEN=local -e CI_JOB_NAME=quality:build -e CI_PROJECT_URL=$repo "$image" bash -c "$job_script" 2>&1 | sed "s/^/$1: /"
+    -e FERRIS_API_URL="http://$host:$http_port" -e FERRIS_ENDPOINT="http://$host:$grpc_port" -e FERRIS_TOKEN_ENV=FERRIS_CI_TOKEN \
+    -e FERRIS_CI_TOKEN=local -e CI_JOB_NAME=quality:build -e CI_PROJECT_URL=$repo "$image" bash -c "$job_script" 2>&1 | sed "s/^/$1: /"
 }
 
 check_job() {

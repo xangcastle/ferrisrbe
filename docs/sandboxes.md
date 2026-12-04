@@ -7,18 +7,18 @@ with the image already there: the pod starts in about a second and
 `job-warm` takes 3-4 s, so the first `bazel build` answers about 5 s after the
 request.
 
-Off unless `RBE_SANDBOX_POD_TEMPLATE` names a pod template
+Off unless `FERRIS_SANDBOX_POD_TEMPLATE` names a pod template
 (`crates/sandbox/src/sandbox.rs`).
 
 ## API
 
-| Call | Answer |
-| --- | --- |
-| `POST /api/sandboxes` with `{"job", "repo", "ref", "run_id", "ttl_secs"?, "command"?, "git_url"?}` | `201` and the sandbox; `400` for a request that would not make a safe pod, `429` past `RBE_SANDBOX_MAX`, counted one creation at a time |
-| `GET /api/sandboxes?run_id=` | The caller's sandboxes, or those of one run; `400` for a `run_id` that is not a label value |
-| `GET /api/sandboxes/{id}` | The sandbox: `state` is `pending`, `warming`, `ready`, `stopping`, `succeeded` (a run only) or `failed`; `endpoint` is `http://<pod IP>:<RBE_SANDBOX_PORT>` once `ready`; `reason` says why it is pending or failed; `run`, `started_at` once its container started, `exit_code` and `finished_at` once it ended; `cause` says why it ended or is stopping |
-| `GET /api/sandboxes/{id}/log` | Its container's output as text, the last 10 MiB at most, while the pod exists |
-| `DELETE /api/sandboxes/{id}` | `204` |
+| Call                                                                                               | Answer                                                                                                                                                                                                                                                                                                                                                        |
+| -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/sandboxes` with `{"job", "repo", "ref", "run_id", "ttl_secs"?, "command"?, "git_url"?}` | `201` and the sandbox; `400` for a request that would not make a safe pod, `429` past `FERRIS_SANDBOX_MAX`, counted one creation at a time                                                                                                                                                                                                                    |
+| `GET /api/sandboxes?run_id=`                                                                       | The caller's sandboxes, or those of one run; `400` for a `run_id` that is not a label value                                                                                                                                                                                                                                                                   |
+| `GET /api/sandboxes/{id}`                                                                          | The sandbox: `state` is `pending`, `warming`, `ready`, `stopping`, `succeeded` (a run only) or `failed`; `endpoint` is `http://<pod IP>:<FERRIS_SANDBOX_PORT>` once `ready`; `reason` says why it is pending or failed; `run`, `started_at` once its container started, `exit_code` and `finished_at` once it ended; `cause` says why it ended or is stopping |
+| `GET /api/sandboxes/{id}/log`                                                                      | Its container's output as text, the last 10 MiB at most, while the pod exists                                                                                                                                                                                                                                                                                 |
+| `DELETE /api/sandboxes/{id}`                                                                       | `204`                                                                                                                                                                                                                                                                                                                                                         |
 
 A sandbox is `ready` when the template's readiness probe passes, so the
 template decides what ready means (Bazel restored, the agent serving).
@@ -66,24 +66,24 @@ code of 0 counts as the command's and any other as the interruption's. There
 is no cause when the status does not say, as for a pod somebody deleted
 without this API.
 
-The leader keeps a finished run `RBE_SANDBOX_RUN_RETENTION_SECS` (600)
+The leader keeps a finished run `FERRIS_SANDBOX_RUN_RETENTION_SECS` (600)
 after it ended, so its caller reads the exit code and `/log`; the log goes
 with the pod. `local/kind/runs.sh` checks all of this on the kind
 stack.
 
-Only a Keycloak token whose realm roles include `RBE_SANDBOX_ROLE` may call
+Only a Keycloak token whose realm roles include `FERRIS_SANDBOX_ROLE` may call
 these endpoints (`403` otherwise), and it reaches only the sandboxes it
 created (the `owner` annotation): another owner's answers `404`, as a
 missing one does, so ferris-ci and the coder harness, which share the role,
 neither read nor delete each other's. A tenancy operator
-(`RBE_TENANT_OPERATOR_ROLE`) reaches everyone's. Without HTTP auth
-(`RBE_AUTH_ENABLED` off, the local stack) they are open, like the rest of
+(`FERRIS_TENANT_OPERATOR_ROLE`) reaches everyone's. Without HTTP auth
+(`FERRIS_AUTH_ENABLED` off, the local stack) they are open, like the rest of
 `/api/`.
 
 ## Lifetime
 
 The pod carries its TTL (`ttl_secs`, within one minute and
-`RBE_SANDBOX_MAX_TTL_SECS`, default `RBE_SANDBOX_DEFAULT_TTL_SECS`) as
+`FERRIS_SANDBOX_MAX_TTL_SECS`, default `FERRIS_SANDBOX_DEFAULT_TTL_SECS`) as
 `activeDeadlineSeconds`: the kubelet stops it even if the harness and this
 server are gone. The leader deletes stopped sandboxes every minute, a run
 once its retention passed.

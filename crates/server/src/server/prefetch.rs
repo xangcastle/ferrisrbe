@@ -1,27 +1,27 @@
-//! Prefetch jobs, enabled by `RBE_PREFETCH_JOB_TEMPLATE`.
+//! Prefetch jobs, enabled by `FERRIS_PREFETCH_JOB_TEMPLATE`.
 //!
-//! The leader keeps on every CI node (`RBE_PREFETCH_NODE_SELECTOR`) the
-//! central images the CI jobs `RBE_PREFETCH_JOBS` of `RBE_PREFETCH_REPO`
+//! The leader keeps on every CI node (`FERRIS_PREFETCH_NODE_SELECTOR`) the
+//! central images the CI jobs `FERRIS_PREFETCH_JOBS` of `FERRIS_PREFETCH_REPO`
 //! take, so a job pod finds its image pulled and its dumps decompressed
 //! instead of fetching them before the job. An entry `job@key=value,...`
 //! goes only to the nodes with those labels, as `deploy@workload=ci-protected`:
 //! the jobs of protected branches have nodes of their own, and the nodes of
 //! MR jobs never run a deploy. Each node takes the set of images its entries
-//! name. Every `RBE_PREFETCH_INTERVAL_SECS`
+//! name. Every `FERRIS_PREFETCH_INTERVAL_SECS`
 //! it works out which images serve those jobs ([`WarmLeases::image_for`],
 //! what `GET /api/warm-images` answers them) and launches a Kubernetes Job
 //! pinned to each node that has not taken that set yet, up to
-//! `RBE_PREFETCH_MAX_JOBS` at once. The job runs `ferris-runner prefetch` with
+//! `FERRIS_PREFETCH_MAX_JOBS` at once. The job runs `ferris-runner prefetch` with
 //! the job names as its arguments; when it succeeds the leader records the
 //! set on the node ([`PREFETCHED`]).
 //!
-//! A new CI node comes up with the taint `RBE_PREFETCH_TAINT`
+//! A new CI node comes up with the taint `FERRIS_PREFETCH_TAINT`
 //! (`ferris-generation`), which the leader lifts once a prefetch succeeds
 //! there, so job pods only land on nodes that start them warm. Its first
 //! prefetch takes one image only, the one most pods waiting for such a node
 //! need ([`first_job`]), and the node opens with it; a second one takes the
 //! rest. A pod whose image is not there yet pulls it itself. A node still
-//! tainted `RBE_PREFETCH_TAINT_GRACE_SECS` after it joined has the taint
+//! tainted `FERRIS_PREFETCH_TAINT_GRACE_SECS` after it joined has the taint
 //! lifted anyway: its job pods then pull the images themselves.
 //!
 //! The template is a `batch/v1` Job as JSON, read again every round; the
@@ -54,7 +54,7 @@ const COMPONENT: &str = "snapshot-prefetch";
 /// annotation, and a sandbox run's.
 const JOB_ANNOTATIONS: [&str; 2] = ["job.runner.gitlab.com/name", "ferrisrbe.dev/job"];
 
-/// One entry of `RBE_PREFETCH_JOBS`: a CI job, and the node labels it is
+/// One entry of `FERRIS_PREFETCH_JOBS`: a CI job, and the node labels it is
 /// limited to (`job@key=value,...`); none for every node.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrefetchEntry {
@@ -107,23 +107,25 @@ pub struct PrefetchConfig {
 }
 
 impl PrefetchConfig {
-    /// `None` unless `RBE_PREFETCH_JOB_TEMPLATE` names the job template and
-    /// `RBE_PREFETCH_JOBS` some CI jobs.
+    /// `None` unless `FERRIS_PREFETCH_JOB_TEMPLATE` names the job template and
+    /// `FERRIS_PREFETCH_JOBS` some CI jobs.
     pub fn from_env() -> anyhow::Result<Option<Self>> {
         let var = rbe_core::env::non_empty;
-        let Some(path) = var("RBE_PREFETCH_JOB_TEMPLATE") else {
+        let Some(path) = var("FERRIS_PREFETCH_JOB_TEMPLATE") else {
             return Ok(None);
         };
-        let jobs: Vec<PrefetchEntry> = var("RBE_PREFETCH_JOBS")
+        let jobs: Vec<PrefetchEntry> = var("FERRIS_PREFETCH_JOBS")
             .unwrap_or_default()
             .split_whitespace()
             .map(|entry| {
                 PrefetchEntry::parse(entry).ok_or_else(|| {
-                    anyhow::anyhow!("RBE_PREFETCH_JOBS: {entry:?} is not job or job@key=value,...")
+                    anyhow::anyhow!(
+                        "FERRIS_PREFETCH_JOBS: {entry:?} is not job or job@key=value,..."
+                    )
                 })
             })
             .collect::<anyhow::Result<_>>()?;
-        anyhow::ensure!(!jobs.is_empty(), "RBE_PREFETCH_JOBS names no CI job");
+        anyhow::ensure!(!jobs.is_empty(), "FERRIS_PREFETCH_JOBS names no CI job");
         let template = PathBuf::from(&path);
         rbe_kube::read_job_template(&template)?;
         let namespace = rbe_kube::namespace()?;
@@ -132,13 +134,13 @@ impl PrefetchConfig {
             namespace,
             template,
             jobs,
-            repo: var("RBE_PREFETCH_REPO").unwrap_or_default(),
-            node_selector: var("RBE_PREFETCH_NODE_SELECTOR")
+            repo: var("FERRIS_PREFETCH_REPO").unwrap_or_default(),
+            node_selector: var("FERRIS_PREFETCH_NODE_SELECTOR")
                 .unwrap_or_else(|| "workload=ci-ephemeral".into()),
-            taint: var("RBE_PREFETCH_TAINT").unwrap_or_else(|| "ferris-generation".into()),
-            taint_grace: Duration::from_secs(number("RBE_PREFETCH_TAINT_GRACE_SECS", 900)?),
-            max_jobs: number("RBE_PREFETCH_MAX_JOBS", 4)? as usize,
-            interval: Duration::from_secs(number("RBE_PREFETCH_INTERVAL_SECS", 30)?),
+            taint: var("FERRIS_PREFETCH_TAINT").unwrap_or_else(|| "ferris-generation".into()),
+            taint_grace: Duration::from_secs(number("FERRIS_PREFETCH_TAINT_GRACE_SECS", 900)?),
+            max_jobs: number("FERRIS_PREFETCH_MAX_JOBS", 4)? as usize,
+            interval: Duration::from_secs(number("FERRIS_PREFETCH_INTERVAL_SECS", 30)?),
         }))
     }
 
@@ -486,7 +488,7 @@ pub(crate) async fn run(
     role.led().await;
     info!(
         "prefetch jobs: the images of {} on the nodes {} (every {:?})",
-        std::env::var("RBE_PREFETCH_JOBS").unwrap_or_default(),
+        rbe_core::env::var("FERRIS_PREFETCH_JOBS").unwrap_or_default(),
         config.node_selector,
         config.interval
     );

@@ -13,9 +13,11 @@ function devEnvConfig(): Plugin {
       ? `${process.env.RBE_KEYCLOAK_URL.replace(/\/+$/, "")}/realms/${process.env.RBE_KEYCLOAK_REALM}`
       : undefined;
   const config = {
-    OIDC_ISSUER: process.env.RBE_OIDC_ISSUER ?? keycloakIssuer,
+    OIDC_ISSUER: process.env.FERRIS_OIDC_ISSUER ?? process.env.RBE_OIDC_ISSUER ?? keycloakIssuer,
     OIDC_CLIENT_ID:
-      process.env.RBE_OIDC_CLIENT_ID ?? process.env.RBE_KEYCLOAK_CLIENT_ID,
+      process.env.FERRIS_OIDC_CLIENT_ID ??
+        process.env.RBE_OIDC_CLIENT_ID ??
+        process.env.RBE_KEYCLOAK_CLIENT_ID,
   };
   return {
     name: "ferris-dev-env-config",
@@ -41,7 +43,7 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/api": {
-        target: process.env.RBE_API_URL ?? "http://localhost:8088",
+        target: process.env.FERRIS_API_URL ?? process.env.RBE_API_URL ?? "http://localhost:8088",
         changeOrigin: true,
         ws: true,
       },

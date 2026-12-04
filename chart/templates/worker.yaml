@@ -47,20 +47,20 @@ spec:
           env:
             - name: RUST_LOG
               value: info
-            - name: SERVER_ENDPOINT
+            - name: FERRIS_SERVER_ENDPOINT
               value: {{ printf "http://%s:9094" $fullname | quote }}
-            - name: CAS_ENDPOINT
+            - name: FERRIS_CAS_ENDPOINT
               value: {{ printf "http://%s-data:9094" $fullname | quote }}
-            - name: MAX_CONCURRENT
+            - name: FERRIS_MAX_CONCURRENT
               value: {{ .maxConcurrent | quote }}
-            - name: WORKDIR
+            - name: FERRIS_WORKDIR
               value: /workspace
-            - name: WORKER_LABELS
+            - name: FERRIS_WORKER_LABELS
               value: {{ .platform | quote }}
-            - name: RBE_WORKER_NETWORK
+            - name: FERRIS_WORKER_NETWORK
               value: {{ .network | quote }}
             {{- if $.Values.auth.enabled }}
-            - name: RBE_WORKER_TOKEN
+            - name: FERRIS_WORKER_TOKEN
               valueFrom:
                 secretKeyRef:
                   name: {{ include "ferrisrbe.tokensSecret" $ }}

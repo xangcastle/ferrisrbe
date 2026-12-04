@@ -8,7 +8,7 @@ use serde_json::Value;
 
 /// Base URL of the Prometheus HTTP API, e.g.
 /// `http://prometheus.default.svc.cluster.local:9090`. Unset disables the tool.
-pub const ENV_PROMETHEUS_URL: &str = "RBE_PROMETHEUS_URL";
+pub const ENV_PROMETHEUS_URL: &str = "FERRIS_PROMETHEUS_URL";
 
 /// Series kept in one answer; the rest are counted in `truncated_series`.
 pub const MAX_SERIES: usize = 50;

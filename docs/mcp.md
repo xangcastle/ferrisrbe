@@ -10,7 +10,7 @@ HTTP, stateless, with JSON responses.
 
 `rbe_metrics` shows the counters of the running server, which restart with
 it. `rbe_prometheus` runs PromQL against the cluster's Prometheus
-(`RBE_PROMETHEUS_URL`), which keeps their history: the p90 queue wait over a
+(`FERRIS_PROMETHEUS_URL`), which keeps their history: the p90 queue wait over a
 week, cancelled operations per day.
 
 `rbe_warm_profiles` (also `GET /api/warm-profiles`) groups the CI builds of a
@@ -21,13 +21,13 @@ carries what a producer replays to warm it and its estimated builds per job,
 told apart by the `JOB_NAME` build metadata
 (`--build_metadata=JOB_NAME=<job>`); builds without it are not jobs.
 
-With `RBE_AUTH_ENABLED=true` every request needs `Authorization: Bearer
+With `FERRIS_AUTH_ENABLED=true` every request needs `Authorization: Bearer
 <token>`: a JWT of the OIDC issuer (from a client in
-`RBE_AUTH_ALLOWED_CLIENTS`, when set) or one of `RBE_AUTH_STATIC_TOKENS`. The
+`FERRIS_AUTH_ALLOWED_CLIENTS`, when set) or one of `FERRIS_AUTH_STATIC_TOKENS`. The
 server also refuses any `Host` other than `localhost`, `127.0.0.1`, `::1` and
-`RBE_MCP_ALLOWED_HOSTS` (the public host, such as `ferris.example.com`), and any
+`FERRIS_MCP_ALLOWED_HOSTS` (the public host, such as `ferris.example.com`), and any
 request carrying an `Origin` header, so a web page cannot call it. A
-signed-in user also needs the group in `RBE_AUTH_REQUIRED_GROUP`
+signed-in user also needs the group in `FERRIS_AUTH_REQUIRED_GROUP`
 (the operators' group, for instance). With tenancy on ([tenancy.md](tenancy.md)),
 `rbe_workers`, `rbe_externals`, `rbe_metrics` and `rbe_prometheus` answer
 operators only, and every other tool shows the caller's tenants only.
@@ -100,6 +100,6 @@ curl -s -X POST http://localhost:18080/mcp \
 | --------------------------------------- | ------------------------------------------------------------------ |
 | `200` with `serverInfo`                 | working                                                            |
 | `401`                                   | no or expired token: `ferris-cli login`, or check the static token |
-| `403 Host header is not allowed`        | a host outside `RBE_MCP_ALLOWED_HOSTS`                             |
+| `403 Host header is not allowed`        | a host outside `FERRIS_MCP_ALLOWED_HOSTS`                          |
 | `403 Origin header is not allowed`      | the client sends `Origin` (a browser); MCP clients must not        |
 | connection refused on `localhost:18080` | `ferris-cli connect` is not running                                |

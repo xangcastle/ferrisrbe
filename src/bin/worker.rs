@@ -8,7 +8,7 @@
 //! environment, bounded by its timeout and cancellable by the server, and its
 //! outputs are uploaded back to the CAS whatever the exit code. The worker's
 //! container is the isolation boundary: any program, including system tools
-//! such as `/bin/bash`, may run. With `RBE_WORKER_SANDBOX=bwrap` each action
+//! such as `/bin/bash`, may run. With `FERRIS_WORKER_SANDBOX=bwrap` each action
 //! also runs in a sandbox of its own (see [`process::Sandbox`]). A lost stream is re-established with jittered
 //! exponential backoff (see [`connection`]). What runs when the
 //! stream drops keeps running: the next registration reports it, so a new
@@ -77,15 +77,15 @@ const DEFAULT_ACTION_TIMEOUT: Duration = Duration::from_secs(300);
 /// Interval of the connection statistics log line.
 const STATS_INTERVAL: Duration = Duration::from_secs(60);
 
-/// Default of `DRAIN_TIMEOUT_SECS`: under the two-minute EC2 spot
+/// Default of `FERRIS_DRAIN_TIMEOUT_SECS`: under the two-minute EC2 spot
 /// interruption notice, with room for the pod's grace period.
 const DEFAULT_DRAIN_TIMEOUT: Duration = Duration::from_secs(90);
 
-/// Default of `RBE_WORKER_CACHE_MAX_GB`, the size budget of the local blob
+/// Default of `FERRIS_WORKER_CACHE_MAX_GB`, the size budget of the local blob
 /// cache in GiB.
 const DEFAULT_CACHE_MAX_GB: u64 = 100;
 
-/// Default `RBE_WORKER_CGROUP_RESERVE_MB`.
+/// Default `FERRIS_WORKER_CGROUP_RESERVE_MB`.
 const DEFAULT_CGROUP_RESERVE_MB: u64 = 1024;
 
 /// Directory of the local blob cache under `WORKDIR`.
@@ -112,80 +112,87 @@ struct ResilientWorkerConfig {
     max_concurrent: usize,
     /// `WORKDIR`: root of the CAS cache and of every execution directory.
     workdir: String,
-    /// `RBE_WORKER_TOKEN`: bearer token presented to the server and the CAS,
+    /// `FERRIS_WORKER_TOKEN`: bearer token presented to the server and the CAS,
     /// which a server with gRPC authentication requires; none when unset.
     auth: BearerAuth,
     connection_config: ConnectionConfig,
-    /// `DRAIN_TIMEOUT_SECS`: how long a SIGTERM waits for the assignments
+    /// `FERRIS_DRAIN_TIMEOUT_SECS`: how long a SIGTERM waits for the assignments
     /// the worker holds before it disconnects and the server requeues them.
     drain_timeout: Duration,
-    /// `RBE_WORKER_CACHE_MAX_GB`: size budget of the local blob cache, in
+    /// `FERRIS_WORKER_CACHE_MAX_GB`: size budget of the local blob cache, in
     /// GiB; least recently used blobs are evicted past it. `0` is unbounded.
     cache_max_gb: u64,
-    /// `RBE_WORKER_NETWORK`: `on` (the default) or `off`, the network access
+    /// `FERRIS_WORKER_NETWORK`: `on` (the default) or `off`, the network access
     /// of an action whose platform sets no `Network` property.
     network_by_default: bool,
-    /// `RBE_WORKER_SANDBOX`: `off` (the default) or `bwrap`, which runs every
+    /// `FERRIS_WORKER_SANDBOX`: `off` (the default) or `bwrap`, which runs every
     /// action under the `bwrap` found on `PATH`.
     sandbox: Option<PathBuf>,
-    /// `RBE_WORKER_CGROUPS`: `off` (the default), `auto` or `required`; see
+    /// `FERRIS_WORKER_CGROUPS`: `off` (the default), `auto` or `required`; see
     /// [`cgroup`].
     cgroups: cgroup::Mode,
-    /// `RBE_WORKER_CGROUP_RESERVE_MB`: memory of the container kept for the
+    /// `FERRIS_WORKER_CGROUP_RESERVE_MB`: memory of the container kept for the
     /// worker itself, out of the actions' share.
     cgroup_reserve_bytes: u64,
 }
 
 impl ResilientWorkerConfig {
     fn from_env() -> anyhow::Result<Self> {
-        let worker_id = rbe_core::env::non_empty("WORKER_ID")
+        let worker_id = rbe_core::env::non_empty("FERRIS_WORKER_ID")
             .or_else(|| std::env::var("HOSTNAME").ok())
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| format!("worker-{}", uuid::Uuid::new_v4()));
 
         let connection_config = ConnectionConfig::from_env();
 
-        let auth = BearerAuth::from_env("RBE_WORKER_TOKEN")
-            .map_err(|e| anyhow::anyhow!("RBE_WORKER_TOKEN: {e}"))?;
-        let network_by_default = match std::env::var("RBE_WORKER_NETWORK").as_deref() {
+        let auth = BearerAuth::from_env("FERRIS_WORKER_TOKEN")
+            .map_err(|e| anyhow::anyhow!("FERRIS_WORKER_TOKEN: {e}"))?;
+        let network_by_default = match rbe_core::env::var("FERRIS_WORKER_NETWORK").as_deref() {
             Err(_) | Ok("on") => true,
             Ok("off") => false,
-            Ok(other) => anyhow::bail!("RBE_WORKER_NETWORK must be on or off, not {other:?}"),
+            Ok(other) => anyhow::bail!("FERRIS_WORKER_NETWORK must be on or off, not {other:?}"),
         };
-        let sandbox = match std::env::var("RBE_WORKER_SANDBOX").as_deref() {
+        let sandbox = match rbe_core::env::var("FERRIS_WORKER_SANDBOX").as_deref() {
             Err(_) | Ok("off") => None,
-            Ok("bwrap") => Some(
-                find_on_path("bwrap")
-                    .ok_or_else(|| anyhow::anyhow!("RBE_WORKER_SANDBOX=bwrap: no bwrap on PATH"))?,
-            ),
-            Ok(other) => anyhow::bail!("RBE_WORKER_SANDBOX must be off or bwrap, not {other:?}"),
+            Ok("bwrap") => {
+                Some(find_on_path("bwrap").ok_or_else(|| {
+                    anyhow::anyhow!("FERRIS_WORKER_SANDBOX=bwrap: no bwrap on PATH")
+                })?)
+            }
+            Ok(other) => anyhow::bail!("FERRIS_WORKER_SANDBOX must be off or bwrap, not {other:?}"),
         };
 
-        let cgroups = cgroup::Mode::parse(std::env::var("RBE_WORKER_CGROUPS").ok().as_deref())
-            .map_err(anyhow::Error::msg)?;
+        let cgroups =
+            cgroup::Mode::parse(rbe_core::env::var("FERRIS_WORKER_CGROUPS").ok().as_deref())
+                .map_err(anyhow::Error::msg)?;
         let cgroup_reserve_bytes = rbe_core::env::parsed_or::<u64>(
-            "RBE_WORKER_CGROUP_RESERVE_MB",
+            "FERRIS_WORKER_CGROUP_RESERVE_MB",
             DEFAULT_CGROUP_RESERVE_MB,
         ) << 20;
 
         Ok(Self {
             worker_id,
-            server_endpoint: std::env::var("SERVER_ENDPOINT")
+            server_endpoint: rbe_core::env::var("FERRIS_SERVER_ENDPOINT")
                 .unwrap_or_else(|_| "http://rbe-server:9092".to_string()),
-            worker_type: std::env::var("WORKER_TYPE").unwrap_or_else(|_| "default".to_string()),
-            cas_endpoint: std::env::var("CAS_ENDPOINT")
+            worker_type: rbe_core::env::var("FERRIS_WORKER_TYPE")
+                .unwrap_or_else(|_| "default".to_string()),
+            cas_endpoint: rbe_core::env::var("FERRIS_CAS_ENDPOINT")
                 .unwrap_or_else(|_| "http://rbe-cache:9094".to_string()),
-            labels: std::env::var("WORKER_LABELS")
+            labels: rbe_core::env::var("FERRIS_WORKER_LABELS")
                 .map(|s| s.split(',').map(|s| s.to_string()).collect())
                 .unwrap_or_else(|_| host_labels(std::env::consts::OS, std::env::consts::ARCH)),
-            max_concurrent: rbe_core::env::parsed_or("MAX_CONCURRENT", 4),
-            workdir: std::env::var("WORKDIR").unwrap_or_else(|_| "/workspace".to_string()),
+            max_concurrent: rbe_core::env::parsed_or("FERRIS_MAX_CONCURRENT", 4),
+            workdir: rbe_core::env::var("FERRIS_WORKDIR")
+                .unwrap_or_else(|_| "/workspace".to_string()),
             auth,
             connection_config,
-            drain_timeout: rbe_core::env::parsed("DRAIN_TIMEOUT_SECS")
+            drain_timeout: rbe_core::env::parsed("FERRIS_DRAIN_TIMEOUT_SECS")
                 .map(Duration::from_secs)
                 .unwrap_or(DEFAULT_DRAIN_TIMEOUT),
-            cache_max_gb: rbe_core::env::parsed_or("RBE_WORKER_CACHE_MAX_GB", DEFAULT_CACHE_MAX_GB),
+            cache_max_gb: rbe_core::env::parsed_or(
+                "FERRIS_WORKER_CACHE_MAX_GB",
+                DEFAULT_CACHE_MAX_GB,
+            ),
             network_by_default,
             sandbox,
             cgroups,
@@ -308,7 +315,7 @@ struct ResilientRbeWorker {
     output_uploader: Arc<OutputUploader>,
     /// Set on SIGTERM; heartbeats then report `DRAINING`.
     draining: Arc<AtomicBool>,
-    /// The actions' cgroups, when `RBE_WORKER_CGROUPS` set them up.
+    /// The actions' cgroups, when `FERRIS_WORKER_CGROUPS` set them up.
     cgroups: Option<Arc<Delegation>>,
     /// The uids of the running sandboxed actions, when the worker is root.
     action_users: Option<ActionUsers>,
@@ -648,7 +655,7 @@ impl ResilientRbeWorker {
         )
     }
 
-    /// Sends a heartbeat every `RBE_KEEPALIVE_INTERVAL_SECS` while the
+    /// Sends a heartbeat every `FERRIS_KEEPALIVE_INTERVAL_SECS` while the
     /// connection is operational, until the stream's sender closes.
     fn start_heartbeat(&self, tx: mpsc::Sender<WorkerMessage>) -> tokio::task::AbortHandle {
         let connection = self.connection.clone();
@@ -1065,7 +1072,7 @@ impl ResilientRbeWorker {
         (files, directories, symlinks, None)
     }
 
-    /// Removes `exec_dir` unless `RBE_KEEP_EXECROOT` is set.
+    /// Removes `exec_dir` unless `FERRIS_KEEP_EXECROOT` is set.
     /// The bytes to send inline for one captured stream, or the digest it was
     /// stored in the CAS under when it exceeds the inline threshold, so
     /// neither the result message nor the server holds a large output. A
@@ -1097,14 +1104,14 @@ impl ResilientRbeWorker {
                 }
             }
         };
-        if std::env::var("RBE_KEEP_EXECROOT").is_err() {
+        if rbe_core::env::var("FERRIS_KEEP_EXECROOT").is_err() {
             let _ = tokio::fs::remove_file(&captured.path).await;
         }
         result
     }
 
     async fn cleanup_execroot(&self, exec_dir: &Path) {
-        if std::env::var("RBE_KEEP_EXECROOT").is_ok() {
+        if rbe_core::env::var("FERRIS_KEEP_EXECROOT").is_ok() {
             return;
         }
         if let Err(e) = self.materializer.cleanup_execroot(exec_dir).await {
@@ -1464,7 +1471,7 @@ fn set_up_cgroups(config: &ResilientWorkerConfig) -> anyhow::Result<Option<Deleg
             warn!("Actions run in the worker's cgroup: {}", e);
             Ok(None)
         }
-        Err(e) => Err(anyhow::anyhow!("RBE_WORKER_CGROUPS=required: {e}")),
+        Err(e) => Err(anyhow::anyhow!("FERRIS_WORKER_CGROUPS=required: {e}")),
     }
 }
 
@@ -1480,7 +1487,7 @@ fn action_cgroup<T>(
         None => Ok(None),
         Some(Ok(cgroup)) => Ok(Some(cgroup)),
         Some(Err(e)) if mode == cgroup::Mode::Required => Err(format!(
-            "RBE_WORKER_CGROUPS=required: creating the action's cgroup: {e}"
+            "FERRIS_WORKER_CGROUPS=required: creating the action's cgroup: {e}"
         )),
         Some(Err(e)) => {
             warn!("Assignment {} runs without a cgroup: {}", execution_id, e);

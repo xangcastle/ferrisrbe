@@ -15,7 +15,7 @@ worker_image="$(bash "$module/conformance/run.sh" worker-image)"
 
 # Job control gives up.sh its own process group, so the server and the podman client stop with it.
 set -m
-RBE_EXTRA_PLATFORM_PROPERTIES=CHROOT \
+FERRIS_EXTRA_PLATFORM_PROPERTIES=CHROOT \
   FERRIS_LOCAL_WORKER_LABELS=os=linux,arch=arm64,CHROOT=false \
   FERRIS_LOCAL_WORKER_IMAGE="$worker_image" \
   bash "$module/local/up.sh" "$server_bin" "$worker_bin" &

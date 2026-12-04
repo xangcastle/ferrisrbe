@@ -26,8 +26,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-env RUST_LOG=warn RBE_BIND_ADDRESS=127.0.0.1 RBE_PORT=$grpc RBE_HTTP_PORT=$http RBE_CACHE_DIR="$e/server" \
-  RBE_BES_DATA_DIR="$e/server/bes" server > "$e/server.log" 2>&1 &
+env RUST_LOG=warn FERRIS_BIND_ADDRESS=127.0.0.1 FERRIS_PORT=$grpc FERRIS_HTTP_PORT=$http FERRIS_CACHE_DIR="$e/server" \
+  FERRIS_BES_DATA_DIR="$e/server/bes" server > "$e/server.log" 2>&1 &
 server_pid=$!
 for _ in $(seq 120); do curl -fs "http://127.0.0.1:$http/api/workers" > /dev/null && break || sleep 0.5; done
 
@@ -64,7 +64,7 @@ rm -rf "${cache:?}"/*
 once() {
   env POD_NAME="$pod" FERRIS_DIR="$e/ferris" FERRIS_CACHE="$cache" FERRIS_SCRATCH="$F/scratch" FERRIS_METRICS_DIR="$e/metrics" \
     FERRIS_API_URL="http://127.0.0.1:$http" FERRIS_ORIGINS="$repo" FERRIS_BES_BACKEND="grpc://127.0.0.1:$grpc" \
-    FERRIS_IDLE_GC_SECONDS=2 FERRIS_POOL_SIZE=$POOL RBE_ENDPOINT="http://127.0.0.1:$grpc" \
+    FERRIS_IDLE_GC_SECONDS=2 FERRIS_POOL_SIZE=$POOL FERRIS_ENDPOINT="http://127.0.0.1:$grpc" \
     unshare --pid --fork --mount --mount-proc snapshot produce --once > "$e/once.log" 2>&1 || {
     tail -60 "$e/once.log"
     exit 1
@@ -73,7 +73,7 @@ once() {
 once
 grep -aE 'warming|warmed|dumped|published|pushed image' "$e/once.log" | tail -4
 env FERRIS_DIR="$e/node" FERRIS_CACHE="$cache" FERRIS_SCRATCH="$e/prefetch" FERRIS_CENTRAL_DIR="$e/central" \
-  FERRIS_API_URL="http://127.0.0.1:$http" RBE_ENDPOINT="http://127.0.0.1:$grpc" CI_PROJECT_URL="$repo" \
+  FERRIS_API_URL="http://127.0.0.1:$http" FERRIS_ENDPOINT="http://127.0.0.1:$grpc" CI_PROJECT_URL="$repo" \
   unshare --mount snapshot prefetch e2e > "$e/prefetch.log" 2>&1 || { tail -30 "$e/prefetch.log"; exit 1; }
 grep -aE 'ferris: ' "$e/prefetch.log" | tail -2
 
@@ -82,7 +82,7 @@ for n in $(seq "$RESUMES"); do
   rm -rf "$e/job"
   if unshare --pid --fork --mount --mount-proc bash -euo pipefail -c "
     export FERRIS_DIR=$e/node FERRIS_CACHE=$cache FERRIS_SCRATCH=$e/job FERRIS_METRICS_DIR=$e/metrics FERRIS_CENTRAL_DIR=$e/central
-    export FERRIS_API_URL=http://127.0.0.1:$http RBE_ENDPOINT=http://127.0.0.1:$grpc CI_JOB_NAME=e2e CI_PROJECT_URL=$repo
+    export FERRIS_API_URL=http://127.0.0.1:$http FERRIS_ENDPOINT=http://127.0.0.1:$grpc CI_JOB_NAME=e2e CI_PROJECT_URL=$repo
     snapshot job-warm build 2> $e/job-warm.log || { cat $e/job-warm.log; exit 1; }
     cd \$(cat $e/job/workspace)
     unprivileged='setpriv --reuid=1000 --regid=1000 --clear-groups --inh-caps=-all --bounding-set=-all --no-new-privs env HOME=/home/podman'

@@ -36,7 +36,7 @@ use rbe_core::types::DigestInfo;
 use rbe_storage::cas::{CasBackend, CasError, CasResult};
 
 /// Environment variable overriding [`max_batch_size`], in bytes.
-pub const ENV_MAX_BATCH_SIZE: &str = "RBE_MAX_BATCH_SIZE";
+pub const ENV_MAX_BATCH_SIZE: &str = "FERRIS_MAX_BATCH_SIZE";
 
 /// Largest file, in bytes, uploaded in a single write; larger files are
 /// streamed. Default 4 MiB.

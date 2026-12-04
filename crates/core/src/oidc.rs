@@ -1,4 +1,4 @@
-//! The OpenID Connect issuer FerrisRBE trusts: `RBE_OIDC_ISSUER`, or, for one
+//! The OpenID Connect issuer FerrisRBE trusts: `FERRIS_OIDC_ISSUER`, or, for one
 //! more release, the Keycloak realm in `RBE_KEYCLOAK_URL` and
 //! `RBE_KEYCLOAK_REALM`, which is the issuer `<url>/realms/<realm>`.
 
@@ -14,7 +14,7 @@ pub struct Issuer {
 /// The issuer `var` configures, if any.
 pub fn issuer(var: impl Fn(&str) -> Option<String>) -> Option<Issuer> {
     let var = |name: &str| var(name).filter(|value| !value.trim().is_empty());
-    if let Some(url) = var("RBE_OIDC_ISSUER") {
+    if let Some(url) = var("FERRIS_OIDC_ISSUER") {
         return Some(Issuer {
             url: url.trim().to_string(),
             from_keycloak_names: false,
@@ -70,7 +70,10 @@ mod tests {
         );
         assert_eq!(
             issuer(env(&[
-                ("RBE_OIDC_ISSUER", "https://tenant.okta.com/oauth2/default"),
+                (
+                    "FERRIS_OIDC_ISSUER",
+                    "https://tenant.okta.com/oauth2/default"
+                ),
                 ("RBE_KEYCLOAK_URL", "https://kc"),
                 ("RBE_KEYCLOAK_REALM", "acme")
             ])),
@@ -83,7 +86,7 @@ mod tests {
 
     #[test]
     fn an_issuer_keeps_its_trailing_slash_but_its_discovery_url_does_not() {
-        let auth0 = issuer(env(&[("RBE_OIDC_ISSUER", "https://acme.auth0.com/")])).unwrap();
+        let auth0 = issuer(env(&[("FERRIS_OIDC_ISSUER", "https://acme.auth0.com/")])).unwrap();
         assert_eq!(auth0.url, "https://acme.auth0.com/");
         assert_eq!(
             discovery_url(&auth0.url),

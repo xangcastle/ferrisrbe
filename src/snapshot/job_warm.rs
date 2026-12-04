@@ -56,21 +56,21 @@ struct Settings {
 impl Settings {
     fn from_env() -> Self {
         let path = |name: &str, default: &str| {
-            PathBuf::from(std::env::var(name).unwrap_or_else(|_| default.to_string()))
+            PathBuf::from(rbe_core::env::var(name).unwrap_or_else(|_| default.to_string()))
         };
-        let text = |name: &str| std::env::var(name).unwrap_or_default();
+        let text = |name: &str| rbe_core::env::var(name).unwrap_or_default();
         let lookup = rbe_core::env::non_empty;
         Self {
             cache: path("FERRIS_CACHE", "/home/podman/.cache"),
             scratch: path("FERRIS_SCRATCH", "/scratch"),
             metrics: path("FERRIS_METRICS_DIR", "/var/lib/ferris-metrics"),
             central: path("FERRIS_CENTRAL_DIR", "/var/lib/ferris-central"),
-            min_free: std::env::var("FERRIS_CENTRAL_MIN_FREE")
+            min_free: rbe_core::env::var("FERRIS_CENTRAL_MIN_FREE")
                 .ok()
                 .and_then(|size| volume::parse_size(&size).ok())
                 .unwrap_or(DEFAULT_MIN_FREE),
             api: rbe_core::env::non_empty("FERRIS_API_URL"),
-            token: text("RBE_CI_TOKEN"),
+            token: text("FERRIS_CI_TOKEN"),
             job: renamed(lookup, "JOB_NAME", "CI_JOB_NAME"),
             repo: renamed(lookup, "REPO_URL", "CI_PROJECT_URL"),
         }

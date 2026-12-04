@@ -118,7 +118,7 @@ fn credential_helper(
         ));
     }
     eprintln!(
-        "ferris: no credential helper ({} absent, no RBE_CI_TOKEN): replays reach FerrisRBE without credentials",
+        "ferris: no credential helper ({} absent, no FERRIS_CI_TOKEN): replays reach FerrisRBE without credentials",
         mounted.display()
     );
     Ok(None)
@@ -187,7 +187,7 @@ impl Settings {
             api: required("FERRIS_API_URL")?
                 .trim_end_matches('/')
                 .to_string(),
-            token: var("RBE_CI_TOKEN").unwrap_or_default(),
+            token: var("FERRIS_CI_TOKEN").unwrap_or_default(),
             origins: required("FERRIS_ORIGINS")?
                 .split_whitespace()
                 .map(String::from)
@@ -197,7 +197,7 @@ impl Settings {
             credential_helper: credential_helper(
                 var("FERRIS_CREDENTIAL_HELPER"),
                 Path::new(MOUNTED_CREDENTIAL_HELPER),
-                var("RBE_CI_TOKEN").is_some(),
+                var("FERRIS_CI_TOKEN").is_some(),
                 std::env::current_exe,
             )?,
             pod,

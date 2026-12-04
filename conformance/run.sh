@@ -33,7 +33,7 @@ if [[ "$client" != worker-image ]]; then
   if [[ "${running%:latest}" != "$worker_image" ]]; then
     echo "The local worker runs '${running:-nothing}'; the matrix clients expect the toolchain of its build_env:" >&2
     echo "  bazel run //conformance:run -- worker-image" >&2
-    echo "  RBE_EXTRA_PLATFORM_PROPERTIES=CHROOT FERRIS_LOCAL_WORKER_LABELS=os=linux,arch=arm64,CHROOT=false FERRIS_LOCAL_WORKER_IMAGE=$worker_image bazel run //local:up" >&2
+    echo "  FERRIS_EXTRA_PLATFORM_PROPERTIES=CHROOT FERRIS_LOCAL_WORKER_LABELS=os=linux,arch=arm64,CHROOT=false FERRIS_LOCAL_WORKER_IMAGE=$worker_image bazel run //local:up" >&2
     exit 2
   fi
 fi

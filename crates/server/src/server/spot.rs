@@ -1,4 +1,4 @@
-//! Spot metrics of the EKS cluster `RBE_SPOT_EKS_CLUSTER`.
+//! Spot metrics of the EKS cluster `FERRIS_SPOT_EKS_CLUSTER`.
 //!
 //! While this replica leads, every minute it lists the cluster's managed node
 //! groups and, for each SPOT one, the instances of its Auto Scaling group and
@@ -316,9 +316,9 @@ impl Tracker {
     }
 }
 
-/// Starts the spot metrics when `RBE_SPOT_EKS_CLUSTER` names the cluster.
+/// Starts the spot metrics when `FERRIS_SPOT_EKS_CLUSTER` names the cluster.
 pub(crate) fn spawn_from_env(role: Role, metrics: Arc<Metrics>) {
-    let Some(cluster) = rbe_core::env::non_empty("RBE_SPOT_EKS_CLUSTER") else {
+    let Some(cluster) = rbe_core::env::non_empty("FERRIS_SPOT_EKS_CLUSTER") else {
         return;
     };
     match Aws::from_env() {

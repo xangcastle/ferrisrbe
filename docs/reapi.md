@@ -20,7 +20,7 @@ Bazel 9.2 client of remote-apis-testing.
 
 ## `instance_name`
 
-Without tenancy (`RBE_TENANT_GROUP_PREFIX` unset) it is accepted on every
+Without tenancy (`FERRIS_TENANT_GROUP_PREFIX` unset) it is accepted on every
 RPC and otherwise ignored: every instance shares one CAS and one Action
 Cache. A result written under `remote-execution` is a hit for `other` and
 for `""`.
@@ -40,9 +40,9 @@ See [tenancy.md](tenancy.md) for turning it on and what each tenant sees.
   `Network` (`on`/`off`) sets the action's network access; `CPU` (cores,
   `2` or `0.5`, or millicores, `500m`) and `Memory` (bytes, or `512Mi`,
   `4Gi`, `2G`) cap what the action may use, on a worker that runs actions
-  in cgroups (`RBE_WORKER_CGROUPS`, registered with the label `cgroups=on`);
+  in cgroups (`FERRIS_WORKER_CGROUPS`, registered with the label `cgroups=on`);
   other workers (`cgroups=off`) run it without them. The
-  names in `RBE_EXTRA_PLATFORM_PROPERTIES` require the worker label
+  names in `FERRIS_EXTRA_PLATFORM_PROPERTIES` require the worker label
   `<name>=<value>` verbatim (`CHROOT=false`). Any other property, and an
   `ISA`, `Priority`, `Network`, `CPU` or `Memory` value not listed here, is
   `INVALID_ARGUMENT`. `Action.platform` wins over the deprecated
@@ -63,18 +63,18 @@ See [tenancy.md](tenancy.md) for turning it on and what each tenant sees.
 - **Outputs.** `output_paths` (Bazel 7+) and the deprecated
   `output_files`/`output_directories`. Symlinks come back as
   `output_symlinks`.
-- **stdout and stderr.** Up to 1 MiB inline (`RBE_INLINE_OUTPUT_THRESHOLD`),
+- **stdout and stderr.** Up to 1 MiB inline (`FERRIS_INLINE_OUTPUT_THRESHOLD`),
   larger by digest. The worker keeps the first 100 MiB
-  (`RBE_MAX_CAPTURE_SIZE`) and appends a truncation notice.
+  (`FERRIS_MAX_CAPTURE_SIZE`) and appends a truncation notice.
 - **Status.** `OK` for any action that ran, whatever its exit code;
   `DEADLINE_EXCEEDED` when the worker killed it at its timeout, with the
   partial result; `INTERNAL` when it could not run. An action that lost
-  more than `RBE_MAX_WORKER_LOSSES` (3) workers fails.
+  more than `FERRIS_MAX_WORKER_LOSSES` (3) workers fails.
 - **Operations.** `Execute` streams `done: false` every 500 ms and the
   result as soon as it exists; `WaitExecution` on `operations/<id>` gets
   the same response. A queued operation no client follows for
-  `RBE_UNWATCHED_OPERATION_TIMEOUT_SECS` (60 s) is cancelled; a running one
-  finishes. One queued for `RBE_UNSERVED_QUEUE_TIMEOUT_SECS` (600 s) while
+  `FERRIS_UNWATCHED_OPERATION_TIMEOUT_SECS` (60 s) is cancelled; a running one
+  finishes. One queued for `FERRIS_UNSERVED_QUEUE_TIMEOUT_SECS` (600 s) while
   no connected worker could run it fails with `UNAVAILABLE`, which the
   client retries; one that only waits for a busy worker stays queued.
 

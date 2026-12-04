@@ -8,12 +8,12 @@
 //! readiness gate, so `/healthz` answers from the first second while
 //! `/readyz` holds traffic until every index reflects the PVC.
 //!
-//! With `RBE_LEADER_LEASE` several replicas run and one leads (see
+//! With `FERRIS_LEADER_LEASE` several replicas run and one leads (see
 //! [`leader`] and [`rbe_core::role`]); with an S3 bucket the BES is journaled there
 //! and followed by the standbys (see [`rbe_bes::journal`]).
 //!
 //! `SIGTERM` hands the lease back, refuses new executions for up to
-//! `RBE_SHUTDOWN_EXECUTION_DRAIN_SECS` while the running ones finish, ends
+//! `FERRIS_SHUTDOWN_EXECUTION_DRAIN_SECS` while the running ones finish, ends
 //! every long-lived stream so its client reconnects to the next leader, then
 //! drains both listeners and flushes pending counters before exit. Workers
 //! keep running what is left and the next leader adopts it.
@@ -148,9 +148,9 @@ pub struct RbeServerConfig {
     /// serves past the same age. Shorter than the lifecycle by enough
     /// refreshes to survive a failed one; `None` disables it.
     pub cas_s3_refresh_after: Option<Duration>,
-    /// Interval between two refreshes (`RBE_CAS_S3_REFRESH_EVERY_SECS`).
+    /// Interval between two refreshes (`FERRIS_CAS_S3_REFRESH_EVERY_SECS`).
     pub cas_s3_refresh_every: Duration,
-    /// The most actions each tenant runs at once (`RBE_TENANT_MAX_RUNNING`).
+    /// The most actions each tenant runs at once (`FERRIS_TENANT_MAX_RUNNING`).
     pub tenant_caps: TenantCaps,
     /// UI bundle served at `/`; `None` serves the API only.
     pub ui_assets: Option<&'static Dir<'static>>,
@@ -175,14 +175,14 @@ pub struct RbeServerConfig {
     pub execution_adoption_window: Duration,
 }
 
-/// The caps of `RBE_TENANT_MAX_RUNNING`, logging the entries that do not
+/// The caps of `FERRIS_TENANT_MAX_RUNNING`, logging the entries that do not
 /// parse.
 fn tenant_caps_from_env() -> TenantCaps {
     let (caps, invalid) =
-        TenantCaps::parse(&std::env::var("RBE_TENANT_MAX_RUNNING").unwrap_or_default());
+        TenantCaps::parse(&rbe_core::env::var("FERRIS_TENANT_MAX_RUNNING").unwrap_or_default());
     if !invalid.is_empty() {
         warn!(
-            "RBE_TENANT_MAX_RUNNING: ignoring {:?}; entries are tenant=n or *=n",
+            "FERRIS_TENANT_MAX_RUNNING: ignoring {:?}; entries are tenant=n or *=n",
             invalid
         );
     }
@@ -190,44 +190,54 @@ fn tenant_caps_from_env() -> TenantCaps {
 }
 
 impl RbeServerConfig {
-    /// Configuration from the `RBE_*` environment, with the [`Default`]
+    /// Configuration from the `FERRIS_*` environment, with the [`Default`]
     /// values for anything unset.
     pub fn from_env() -> Self {
         Self {
-            bind_address: std::env::var("RBE_BIND_ADDRESS")
+            bind_address: rbe_core::env::var("FERRIS_BIND_ADDRESS")
                 .unwrap_or_else(|_| "0.0.0.0".to_string()),
-            port: parsed_or("RBE_PORT", 9094),
-            http_port: parsed_or("RBE_HTTP_PORT", 8080),
-            cache_dir: std::env::var("RBE_CACHE_DIR").unwrap_or_else(|_| "/data".to_string()),
-            cas_max_size_gb: parsed_or("RBE_CACHE_MAX_SIZE_GB", 100),
-            cas_small_reserve_gb: parsed_or("RBE_CACHE_SMALL_RESERVE_GB", 0),
-            cas_large_blob_bytes: parsed_or("RBE_CACHE_LARGE_BLOB_BYTES", 1 << 20),
-            ac_max_size_gb: parsed_or("RBE_CACHE_AC_MAX_SIZE_GB", 10),
-            ac_ttl_secs: parsed_or("RBE_CACHE_AC_TTL_SECS", 3600),
-            l1_cache_capacity: parsed_or("RBE_L1_CACHE_CAPACITY", 100_000),
-            l1_cache_ttl_secs: parsed_or("RBE_L1_CACHE_TTL_SECS", 3600),
-            cas_s3_bucket: rbe_core::env::non_empty("RBE_CAS_S3_BUCKET"),
-            cas_s3_prefix: std::env::var("RBE_CAS_S3_PREFIX").unwrap_or_default(),
-            cas_s3_backfill_concurrency: parsed_or("RBE_CAS_S3_BACKFILL_CONCURRENCY", 16),
-            cas_s3_backfill: parsed_or("RBE_CAS_S3_BACKFILL", false),
+            port: parsed_or("FERRIS_PORT", 9094),
+            http_port: parsed_or("FERRIS_HTTP_PORT", 8080),
+            cache_dir: rbe_core::env::var("FERRIS_CACHE_DIR")
+                .unwrap_or_else(|_| "/data".to_string()),
+            cas_max_size_gb: parsed_or("FERRIS_CACHE_MAX_SIZE_GB", 100),
+            cas_small_reserve_gb: parsed_or("FERRIS_CACHE_SMALL_RESERVE_GB", 0),
+            cas_large_blob_bytes: parsed_or("FERRIS_CACHE_LARGE_BLOB_BYTES", 1 << 20),
+            ac_max_size_gb: parsed_or("FERRIS_CACHE_AC_MAX_SIZE_GB", 10),
+            ac_ttl_secs: parsed_or("FERRIS_CACHE_AC_TTL_SECS", 3600),
+            l1_cache_capacity: parsed_or("FERRIS_L1_CACHE_CAPACITY", 100_000),
+            l1_cache_ttl_secs: parsed_or("FERRIS_L1_CACHE_TTL_SECS", 3600),
+            cas_s3_bucket: rbe_core::env::non_empty("FERRIS_CAS_S3_BUCKET"),
+            cas_s3_prefix: rbe_core::env::var("FERRIS_CAS_S3_PREFIX").unwrap_or_default(),
+            cas_s3_backfill_concurrency: parsed_or("FERRIS_CAS_S3_BACKFILL_CONCURRENCY", 16),
+            cas_s3_backfill: parsed_or("FERRIS_CAS_S3_BACKFILL", false),
             tenant_caps: tenant_caps_from_env(),
             cas_s3_refresh_after: Some(parsed_or(
-                "RBE_CAS_S3_REFRESH_AFTER_SECS",
+                "FERRIS_CAS_S3_REFRESH_AFTER_SECS",
                 20 * 24 * 60 * 60,
             ))
             .filter(|secs| *secs > 0)
             .map(Duration::from_secs),
             cas_s3_refresh_every: Duration::from_secs(
-                parsed_or("RBE_CAS_S3_REFRESH_EVERY_SECS", 24 * 60 * 60).max(60),
+                parsed_or("FERRIS_CAS_S3_REFRESH_EVERY_SECS", 24 * 60 * 60).max(60),
             ),
             ui_assets: None,
-            bes_journal: parsed_or("RBE_BES_JOURNAL", true),
-            bes_journal_flush: Duration::from_millis(parsed_or("RBE_BES_JOURNAL_FLUSH_MS", 1000)),
-            bes_journal_follow: Duration::from_millis(parsed_or("RBE_BES_JOURNAL_FOLLOW_MS", 1000)),
-            bes_archive_sync: Duration::from_secs(parsed_or("RBE_BES_ARCHIVE_SYNC_SECS", 600)),
-            execution_drain: Duration::from_secs(parsed_or("RBE_SHUTDOWN_EXECUTION_DRAIN_SECS", 5)),
+            bes_journal: parsed_or("FERRIS_BES_JOURNAL", true),
+            bes_journal_flush: Duration::from_millis(parsed_or(
+                "FERRIS_BES_JOURNAL_FLUSH_MS",
+                1000,
+            )),
+            bes_journal_follow: Duration::from_millis(parsed_or(
+                "FERRIS_BES_JOURNAL_FOLLOW_MS",
+                1000,
+            )),
+            bes_archive_sync: Duration::from_secs(parsed_or("FERRIS_BES_ARCHIVE_SYNC_SECS", 600)),
+            execution_drain: Duration::from_secs(parsed_or(
+                "FERRIS_SHUTDOWN_EXECUTION_DRAIN_SECS",
+                5,
+            )),
             execution_adoption_window: Duration::from_secs(parsed_or(
-                "RBE_EXECUTION_ADOPTION_WINDOW_SECS",
+                "FERRIS_EXECUTION_ADOPTION_WINDOW_SECS",
                 10,
             )),
         }
@@ -581,7 +591,7 @@ fn spawn_download_flusher(proxy: Arc<PullThroughCache>) {
 }
 
 /// Keepalive, timeout and flow-control settings of the gRPC listener, from
-/// the `RBE_TCP_KEEPALIVE_SECS`, `RBE_HTTP2_*` and `RBE_REQUEST_TIMEOUT_SECS`
+/// the `FERRIS_TCP_KEEPALIVE_SECS`, `FERRIS_HTTP2_*` and `FERRIS_REQUEST_TIMEOUT_SECS`
 /// environment.
 ///
 /// The windows are fixed rather than adaptive by default: h2 sheds a
@@ -603,20 +613,23 @@ struct GrpcTransport {
 impl GrpcTransport {
     fn from_env() -> Self {
         Self {
-            tcp_keepalive_secs: parsed_or("RBE_TCP_KEEPALIVE_SECS", 60),
-            http2_keepalive_interval_secs: parsed_or("RBE_HTTP2_KEEPALIVE_INTERVAL_SECS", 60),
-            http2_keepalive_timeout_secs: parsed_or("RBE_HTTP2_KEEPALIVE_TIMEOUT_SECS", 30),
-            request_timeout_secs: parsed_or("RBE_REQUEST_TIMEOUT_SECS", 600),
-            http2_adaptive_window: std::env::var("RBE_HTTP2_ADAPTIVE_WINDOW")
+            tcp_keepalive_secs: parsed_or("FERRIS_TCP_KEEPALIVE_SECS", 60),
+            http2_keepalive_interval_secs: parsed_or("FERRIS_HTTP2_KEEPALIVE_INTERVAL_SECS", 60),
+            http2_keepalive_timeout_secs: parsed_or("FERRIS_HTTP2_KEEPALIVE_TIMEOUT_SECS", 30),
+            request_timeout_secs: parsed_or("FERRIS_REQUEST_TIMEOUT_SECS", 600),
+            http2_adaptive_window: rbe_core::env::var("FERRIS_HTTP2_ADAPTIVE_WINDOW")
                 .map(|s| s == "true" || s == "1")
                 .unwrap_or(false),
-            http2_connection_window_bytes: parsed_or("RBE_HTTP2_CONNECTION_WINDOW_BYTES", 16 << 20),
-            http2_stream_window_bytes: parsed_or("RBE_HTTP2_STREAM_WINDOW_BYTES", 4 << 20),
+            http2_connection_window_bytes: parsed_or(
+                "FERRIS_HTTP2_CONNECTION_WINDOW_BYTES",
+                16 << 20,
+            ),
+            http2_stream_window_bytes: parsed_or("FERRIS_HTTP2_STREAM_WINDOW_BYTES", 4 << 20),
         }
     }
 
     /// A tonic server builder with these settings, serving TLS when both
-    /// `RBE_TLS_CERT` and `RBE_TLS_KEY` hold PEM data and plaintext otherwise.
+    /// `FERRIS_TLS_CERT` and `FERRIS_TLS_KEY` hold PEM data and plaintext otherwise.
     fn server_builder(&self) -> Result<Server, Box<dyn std::error::Error>> {
         info!("HTTP/2 Configuration: tcp_keepalive={}s, http2_interval={}s, http2_timeout={}s, request_timeout={}s, adaptive_window={}, connection_window={}, stream_window={}",
               self.tcp_keepalive_secs, self.http2_keepalive_interval_secs, self.http2_keepalive_timeout_secs,
@@ -635,9 +648,10 @@ impl GrpcTransport {
             .initial_stream_window_size(self.http2_stream_window_bytes)
             .timeout(Duration::from_secs(self.request_timeout_secs));
 
-        let (Ok(cert_pem), Ok(key_pem)) =
-            (std::env::var("RBE_TLS_CERT"), std::env::var("RBE_TLS_KEY"))
-        else {
+        let (Ok(cert_pem), Ok(key_pem)) = (
+            rbe_core::env::var("FERRIS_TLS_CERT"),
+            rbe_core::env::var("FERRIS_TLS_KEY"),
+        ) else {
             info!("Running without TLS (plaintext mode)");
             return Ok(builder);
         };
@@ -722,7 +736,7 @@ impl RbeServer {
         );
 
         let mut proxy_config = ProxyConfig::from_env();
-        if std::env::var(rbe_proxy::config::ENV_DIR).is_err() {
+        if rbe_core::env::var(rbe_proxy::config::ENV_DIR).is_err() {
             proxy_config.dir = PathBuf::from(&config.cache_dir).join("proxy");
         }
         let proxy_cache = PullThroughCache::new(proxy_config, metrics.clone())
@@ -773,7 +787,7 @@ impl RbeServer {
         });
 
         let mut bes_config = BesConfig::from_env();
-        if std::env::var("RBE_BES_DATA_DIR").is_err() {
+        if rbe_core::env::var("FERRIS_BES_DATA_DIR").is_err() {
             bes_config.data_dir = PathBuf::from(&config.cache_dir).join("bes");
         }
         let live_bus = LiveBus::new();
@@ -1001,7 +1015,7 @@ impl RbeServer {
         );
         if auth_config.grpc_enabled && auth_config.worker_tokens.is_empty() {
             warn!(
-                "gRPC auth is enforced but RBE_AUTH_WORKER_TOKENS is empty: no worker can connect"
+                "gRPC auth is enforced but FERRIS_AUTH_WORKER_TOKENS is empty: no worker can connect"
             );
         }
         let transport = GrpcTransport::from_env();

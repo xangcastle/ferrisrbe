@@ -10,13 +10,13 @@ Bazel 9.2.0 builds `abseil-hello` with a hermetic GCC.
 
 The client sends instance `remote-execution` and the platform
 `OSFamily=linux`, `CHROOT=false`. As the matrix servers do, the server accepts
-`CHROOT` (`RBE_EXTRA_PLATFORM_PROPERTIES`) and the worker declares
+`CHROOT` (`FERRIS_EXTRA_PLATFORM_PROPERTIES`) and the worker declares
 `CHROOT=false` among its labels. The matrix runs actions in its `build_env`
 image (Ubuntu 26.04 with `build-essential`), so the local worker uses it too:
 
 ```bash
 bazel run //conformance:run -- worker-image
-RBE_EXTRA_PLATFORM_PROPERTIES=CHROOT \
+FERRIS_EXTRA_PLATFORM_PROPERTIES=CHROOT \
   FERRIS_LOCAL_WORKER_LABELS=os=linux,arch=arm64,CHROOT=false \
   FERRIS_LOCAL_WORKER_IMAGE=localhost/ferrisrbe-conformance-worker \
   bazel run --noenable_platform_specific_config //local:up

@@ -15,11 +15,11 @@ use rbe_proto::build::bazel::remote::execution::v2::RequestMetadata;
 
 /// Comma-separated `<mnemonic>:<target>` entries, e.g.
 /// `Webpack://web:dist,JsRunBinary://lib:dist`.
-pub const ENV_ACTIONS: &str = "RBE_CRITICAL_ACTIONS";
+pub const ENV_ACTIONS: &str = "FERRIS_CRITICAL_ACTIONS";
 
 /// Worker pool the critical actions require, e.g. `fast`; unset leaves them
 /// on any worker.
-pub const ENV_POOL: &str = "RBE_CRITICAL_POOL";
+pub const ENV_POOL: &str = "FERRIS_CRITICAL_POOL";
 
 /// The configured critical actions and the pool they run on.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -78,8 +78,8 @@ impl CriticalActions {
     ///
     /// When either variable does not parse (see [`CriticalActions::parse`]).
     pub fn from_env() -> Result<Self, String> {
-        let actions = std::env::var(ENV_ACTIONS).unwrap_or_default();
-        let pool = std::env::var(ENV_POOL).ok();
+        let actions = rbe_core::env::var(ENV_ACTIONS).unwrap_or_default();
+        let pool = rbe_core::env::var(ENV_POOL).ok();
         Self::parse(&actions, pool.as_deref())
     }
 

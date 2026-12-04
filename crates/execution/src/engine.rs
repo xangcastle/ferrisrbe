@@ -45,27 +45,27 @@ const CLEANUP_INTERVAL: Duration = Duration::from_secs(30);
 const STALE_ACTION_AGE: Duration = Duration::from_secs(3600);
 
 /// Default retention of execution results and of finished state machines;
-/// overridden by `RBE_RESULTS_TTL_SECS`.
+/// overridden by `FERRIS_RESULTS_TTL_SECS`.
 const DEFAULT_RESULTS_TTL_SECS: u64 = 3600;
 
 /// Workers an action may lose before it fails instead of returning to the
-/// queue; `RBE_MAX_WORKER_LOSSES` overrides it. Bounds an action that
+/// queue; `FERRIS_MAX_WORKER_LOSSES` overrides it. Bounds an action that
 /// crashes every worker that runs it.
 const DEFAULT_MAX_WORKER_LOSSES: u32 = 3;
 
 /// Silence after which a connected worker counts as lost;
-/// `RBE_WORKER_HEARTBEAT_TIMEOUT_SECS` overrides it. Workers heartbeat at
+/// `FERRIS_WORKER_HEARTBEAT_TIMEOUT_SECS` overrides it. Workers heartbeat at
 /// most every 60 s, busy or not, so this is five missed beats.
 const DEFAULT_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// How long a queued operation may go without any client following it
-/// before it is cancelled; `RBE_UNWATCHED_OPERATION_TIMEOUT_SECS` overrides
+/// before it is cancelled; `FERRIS_UNWATCHED_OPERATION_TIMEOUT_SECS` overrides
 /// it. Long enough for Bazel to come back with `WaitExecution` after its
 /// `Execute` stream drops.
 const DEFAULT_UNWATCHED_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How long an operation may stay queued while no connected worker could
-/// run it before it fails; `RBE_UNSERVED_QUEUE_TIMEOUT_SECS` overrides it.
+/// run it before it fails; `FERRIS_UNSERVED_QUEUE_TIMEOUT_SECS` overrides it.
 /// Long enough for the autoscaler to bring workers up from zero.
 const DEFAULT_UNSERVED_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -174,18 +174,18 @@ impl ExecutionEngine {
             adopted: parking_lot::Mutex::new(HashMap::new()),
             adoption_window: None,
             max_worker_losses: rbe_core::env::parsed_or(
-                "RBE_MAX_WORKER_LOSSES",
+                "FERRIS_MAX_WORKER_LOSSES",
                 DEFAULT_MAX_WORKER_LOSSES,
             ),
-            heartbeat_timeout: rbe_core::env::parsed("RBE_WORKER_HEARTBEAT_TIMEOUT_SECS")
+            heartbeat_timeout: rbe_core::env::parsed("FERRIS_WORKER_HEARTBEAT_TIMEOUT_SECS")
                 .filter(|&secs| secs > 0)
                 .map(Duration::from_secs)
                 .unwrap_or(DEFAULT_HEARTBEAT_TIMEOUT),
-            unwatched_timeout: rbe_core::env::parsed("RBE_UNWATCHED_OPERATION_TIMEOUT_SECS")
+            unwatched_timeout: rbe_core::env::parsed("FERRIS_UNWATCHED_OPERATION_TIMEOUT_SECS")
                 .filter(|&secs| secs > 0)
                 .map(Duration::from_secs)
                 .unwrap_or(DEFAULT_UNWATCHED_TIMEOUT),
-            unserved_timeout: rbe_core::env::parsed("RBE_UNSERVED_QUEUE_TIMEOUT_SECS")
+            unserved_timeout: rbe_core::env::parsed("FERRIS_UNSERVED_QUEUE_TIMEOUT_SECS")
                 .filter(|&secs| secs > 0)
                 .map(Duration::from_secs)
                 .unwrap_or(DEFAULT_UNSERVED_TIMEOUT),
@@ -721,7 +721,7 @@ impl ExecutionEngine {
     async fn cleanup_loop(&self) {
         let mut interval = tokio::time::interval(CLEANUP_INTERVAL);
         let results_ttl_secs: u64 =
-            rbe_core::env::parsed_or("RBE_RESULTS_TTL_SECS", DEFAULT_RESULTS_TTL_SECS);
+            rbe_core::env::parsed_or("FERRIS_RESULTS_TTL_SECS", DEFAULT_RESULTS_TTL_SECS);
 
         loop {
             interval.tick().await;

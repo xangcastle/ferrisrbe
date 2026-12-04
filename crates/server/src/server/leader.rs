@@ -1,17 +1,17 @@
-//! Leader election over a Kubernetes `Lease`, enabled by `RBE_LEADER_LEASE`.
+//! Leader election over a Kubernetes `Lease`, enabled by `FERRIS_LEADER_LEASE`.
 //!
 //! Every replica competes once its warm-ups finish, so a replica still
 //! loading its disk never leads. The holder renews the lease every
-//! `RBE_LEADER_RETRY_MS`; the others take it over once it has gone
-//! `RBE_LEADER_LEASE_SECS` without a renewal. Updates carry the lease's
+//! `FERRIS_LEADER_RETRY_MS`; the others take it over once it has gone
+//! `FERRIS_LEADER_LEASE_SECS` without a renewal. Updates carry the lease's
 //! `resourceVersion`, so two replicas never both win the same round.
 //!
 //! The leader labels its own pod `role=leader`, which is what the leader
 //! Service selects, after removing that label from every other pod: a leader
 //! that hung and resumes no longer receives new connections. It starts
 //! leading only once those labels are off, and the takeover ends within
-//! `RBE_LEADER_RENEW_SECS` of winning the lease, before another replica could
-//! take it. A leader that cannot renew within `RBE_LEADER_RENEW_SECS` exits;
+//! `FERRIS_LEADER_RENEW_SECS` of winning the lease, before another replica could
+//! take it. A leader that cannot renew within `FERRIS_LEADER_RENEW_SECS` exits;
 //! its container restarts as a standby, and the exit closes the connections
 //! it still held, which a Service change alone would leave open.
 //!
@@ -20,7 +20,7 @@
 //!
 //! Every competing replica publishes on its pod how many bytes its data
 //! volume holds. A leader that sees a Ready replica holding at least twice
-//! as much, and `RBE_LEADER_HANDOVER_MIN_GB` more, hands over: a replica
+//! as much, and `FERRIS_LEADER_HANDOVER_MIN_GB` more, hands over: a replica
 //! that won on an empty volume (a cutover, a recreated volume) would
 //! otherwise serve a cold cache and an empty build history until its next
 //! restart. [`Elector::handed_over`] resolves and the server shuts down as on
@@ -69,13 +69,13 @@ pub struct ElectionConfig {
 }
 
 impl ElectionConfig {
-    /// `None` when `RBE_LEADER_LEASE` is unset: no election, one leader.
+    /// `None` when `FERRIS_LEADER_LEASE` is unset: no election, one leader.
     pub fn from_env() -> anyhow::Result<Option<Self>> {
-        let Ok(lease) = std::env::var("RBE_LEADER_LEASE") else {
+        let Ok(lease) = rbe_core::env::var("FERRIS_LEADER_LEASE") else {
             return Ok(None);
         };
         let identity = std::env::var("POD_NAME")
-            .map_err(|_| anyhow::anyhow!("RBE_LEADER_LEASE needs POD_NAME (downward API)"))?;
+            .map_err(|_| anyhow::anyhow!("FERRIS_LEADER_LEASE needs POD_NAME (downward API)"))?;
         let namespace = match std::env::var("POD_NAMESPACE") {
             Ok(ns) => ns,
             Err(_) => rbe_kube::service_account_namespace()?,
@@ -86,21 +86,21 @@ impl ElectionConfig {
             lease,
             namespace,
             identity,
-            pod_selector: std::env::var("RBE_LEADER_POD_SELECTOR")
+            pod_selector: rbe_core::env::var("FERRIS_LEADER_POD_SELECTOR")
                 .unwrap_or_else(|_| "app=rbe-cache".to_string()),
             label_key: "role".to_string(),
             label_value: "leader".to_string(),
-            lease_duration: secs("RBE_LEADER_LEASE_SECS", 15),
-            renew_deadline: secs("RBE_LEADER_RENEW_SECS", 10),
+            lease_duration: secs("FERRIS_LEADER_LEASE_SECS", 15),
+            renew_deadline: secs("FERRIS_LEADER_RENEW_SECS", 10),
             retry_period: Duration::from_millis(rbe_core::env::parsed_or(
-                "RBE_LEADER_RETRY_MS",
+                "FERRIS_LEADER_RETRY_MS",
                 1000,
             )),
-            handover_min_gap: rbe_core::env::parsed_or::<u64>("RBE_LEADER_HANDOVER_MIN_GB", 20)
+            handover_min_gap: rbe_core::env::parsed_or::<u64>("FERRIS_LEADER_HANDOVER_MIN_GB", 20)
                 .saturating_mul(GIB),
         };
         if config.renew_deadline >= config.lease_duration {
-            anyhow::bail!("RBE_LEADER_RENEW_SECS must be shorter than RBE_LEADER_LEASE_SECS");
+            anyhow::bail!("FERRIS_LEADER_RENEW_SECS must be shorter than FERRIS_LEADER_LEASE_SECS");
         }
         Ok(Some(config))
     }

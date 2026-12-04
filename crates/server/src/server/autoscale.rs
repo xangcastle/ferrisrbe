@@ -1,15 +1,15 @@
-//! Worker autoscaler, enabled by `RBE_AUTOSCALE_DEPLOYMENT`.
+//! Worker autoscaler, enabled by `FERRIS_AUTOSCALE_DEPLOYMENT`.
 //!
 //! The leader sizes the worker Deployment from its own scheduler queue and
-//! worker registry, every `RBE_AUTOSCALE_INTERVAL_MS`: it wants
-//! `ceil((queued + running) / RBE_AUTOSCALE_SLOTS_PER_WORKER)` workers,
-//! between `RBE_AUTOSCALE_MIN_WORKERS` and `RBE_AUTOSCALE_MAX_WORKERS`, and at
+//! worker registry, every `FERRIS_AUTOSCALE_INTERVAL_MS`: it wants
+//! `ceil((queued + running) / FERRIS_AUTOSCALE_SLOTS_PER_WORKER)` workers,
+//! between `FERRIS_AUTOSCALE_MIN_WORKERS` and `FERRIS_AUTOSCALE_MAX_WORKERS`, and at
 //! least one while anything is queued.
 //!
 //! It scales up at once. It scales down one pod at a time once the target has
-//! stayed lower for `RBE_AUTOSCALE_SCALE_DOWN_SECS`, or for
-//! `RBE_AUTOSCALE_BURST_SCALE_DOWN_SECS` while the pool has more than
-//! `RBE_AUTOSCALE_BASE_WORKERS`, so the workers a burst adds leave sooner than
+//! stayed lower for `FERRIS_AUTOSCALE_SCALE_DOWN_SECS`, or for
+//! `FERRIS_AUTOSCALE_BURST_SCALE_DOWN_SECS` while the pool has more than
+//! `FERRIS_AUTOSCALE_BASE_WORKERS`, so the workers a burst adds leave sooner than
 //! the ones that keep the next build warm: a pod that never
 //! registered goes first, which the ReplicaSet already prefers; otherwise a
 //! worker that runs nothing is drained and its pod gets the lowest
@@ -47,28 +47,28 @@ pub struct AutoscaleConfig {
 }
 
 impl AutoscaleConfig {
-    /// `None` unless `RBE_AUTOSCALE_DEPLOYMENT` names the worker Deployment.
+    /// `None` unless `FERRIS_AUTOSCALE_DEPLOYMENT` names the worker Deployment.
     pub fn from_env() -> anyhow::Result<Option<Self>> {
-        let Some(deployment) = rbe_core::env::non_empty("RBE_AUTOSCALE_DEPLOYMENT") else {
+        let Some(deployment) = rbe_core::env::non_empty("FERRIS_AUTOSCALE_DEPLOYMENT") else {
             return Ok(None);
         };
         let namespace = rbe_kube::namespace()?;
         let number = rbe_core::env::checked_or::<u64>;
-        let max_workers = number("RBE_AUTOSCALE_MAX_WORKERS", 5)?;
-        let scale_down_secs = number("RBE_AUTOSCALE_SCALE_DOWN_SECS", 180)?;
+        let max_workers = number("FERRIS_AUTOSCALE_MAX_WORKERS", 5)?;
+        let scale_down_secs = number("FERRIS_AUTOSCALE_SCALE_DOWN_SECS", 180)?;
         Ok(Some(Self {
             namespace,
             deployment,
-            min_workers: number("RBE_AUTOSCALE_MIN_WORKERS", 0)? as usize,
+            min_workers: number("FERRIS_AUTOSCALE_MIN_WORKERS", 0)? as usize,
             max_workers: max_workers as usize,
-            slots_per_worker: number("RBE_AUTOSCALE_SLOTS_PER_WORKER", 16)?.max(1) as usize,
+            slots_per_worker: number("FERRIS_AUTOSCALE_SLOTS_PER_WORKER", 16)?.max(1) as usize,
             scale_down_after: Duration::from_secs(scale_down_secs),
-            base_workers: number("RBE_AUTOSCALE_BASE_WORKERS", max_workers)? as usize,
+            base_workers: number("FERRIS_AUTOSCALE_BASE_WORKERS", max_workers)? as usize,
             burst_scale_down_after: Duration::from_secs(number(
-                "RBE_AUTOSCALE_BURST_SCALE_DOWN_SECS",
+                "FERRIS_AUTOSCALE_BURST_SCALE_DOWN_SECS",
                 scale_down_secs,
             )?),
-            interval: Duration::from_millis(number("RBE_AUTOSCALE_INTERVAL_MS", 2000)?),
+            interval: Duration::from_millis(number("FERRIS_AUTOSCALE_INTERVAL_MS", 2000)?),
         }))
     }
 

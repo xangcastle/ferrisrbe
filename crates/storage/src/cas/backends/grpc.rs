@@ -41,7 +41,7 @@ const CONNECT_ATTEMPTS: u32 = 30;
 const CONNECT_RETRY_DELAY: Duration = Duration::from_secs(2);
 
 /// Environment variable overriding the gRPC message size limit, in bytes.
-const ENV_MAX_GRPC_MSG_SIZE: &str = "RBE_MAX_GRPC_MSG_SIZE";
+const ENV_MAX_GRPC_MSG_SIZE: &str = "FERRIS_MAX_GRPC_MSG_SIZE";
 const DEFAULT_MAX_GRPC_MSG_SIZE: usize = 100 * 1024 * 1024;
 
 /// Largest blob that [`CasBackend::read_stream`] fetches with a unary batch
@@ -52,7 +52,7 @@ const UNARY_READ_FALLBACK_LIMIT: i64 = 4 * 1024 * 1024;
 const UPLOAD_CHANNEL_DEPTH: usize = 64;
 
 /// Environment variable overriding [`DEFAULT_MAX_IN_FLIGHT`].
-const ENV_MAX_IN_FLIGHT: &str = "RBE_CAS_MAX_IN_FLIGHT";
+const ENV_MAX_IN_FLIGHT: &str = "FERRIS_CAS_MAX_IN_FLIGHT";
 
 /// Requests one connection carries at once. Each unary request is a small
 /// DATA frame the server holds until it reads it, and h2 closes the

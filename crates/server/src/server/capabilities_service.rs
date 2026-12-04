@@ -41,7 +41,7 @@ pub(crate) const PRIORITY_RANGE: PriorityRange = PriorityRange {
 };
 
 /// Default gRPC message limit in both directions, overridable with
-/// `RBE_MAX_GRPC_MSG_SIZE` (bytes).
+/// `FERRIS_MAX_GRPC_MSG_SIZE` (bytes).
 const DEFAULT_MAX_GRPC_MSG_SIZE: usize = 100 * 1024 * 1024;
 
 fn api_version(major: i32, minor: i32) -> SemVer {
@@ -70,10 +70,10 @@ impl CapabilitiesService {
     }
 
     /// The tonic server for this service, with message limits of
-    /// [`DEFAULT_MAX_GRPC_MSG_SIZE`] unless `RBE_MAX_GRPC_MSG_SIZE` is set.
+    /// [`DEFAULT_MAX_GRPC_MSG_SIZE`] unless `FERRIS_MAX_GRPC_MSG_SIZE` is set.
     pub fn into_service(self) -> CapabilitiesServer<Self> {
         let max_msg_size =
-            rbe_core::env::parsed_or("RBE_MAX_GRPC_MSG_SIZE", DEFAULT_MAX_GRPC_MSG_SIZE);
+            rbe_core::env::parsed_or("FERRIS_MAX_GRPC_MSG_SIZE", DEFAULT_MAX_GRPC_MSG_SIZE);
         CapabilitiesServer::new(self)
             .max_decoding_message_size(max_msg_size)
             .max_encoding_message_size(max_msg_size)

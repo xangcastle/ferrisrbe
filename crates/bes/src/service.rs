@@ -5,7 +5,7 @@
 //!
 //! With a [`Journal`] (an S3 bucket configured) an event is acknowledged
 //! only once the segment holding it is in S3, in batches of up to
-//! `RBE_BES_JOURNAL_FLUSH_MS`: Bazel resends whatever was not acknowledged,
+//! `FERRIS_BES_JOURNAL_FLUSH_MS`: Bazel resends whatever was not acknowledged,
 //! so the next leader loses nothing a crash interrupted. Only the leader
 //! takes streams; at shutdown each stream ends with `UNAVAILABLE`, so Bazel
 //! resends its unacknowledged events to the next leader.
@@ -36,7 +36,7 @@ use rbe_proto::google::devtools::build::v1::{
     PublishBuildToolEventStreamResponse, PublishLifecycleEventRequest,
 };
 
-/// Message size limit, in bytes, when `RBE_MAX_GRPC_MSG_SIZE` is unset.
+/// Message size limit, in bytes, when `FERRIS_MAX_GRPC_MSG_SIZE` is unset.
 const DEFAULT_MAX_GRPC_MESSAGE_BYTES: usize = 100 * 1024 * 1024;
 
 /// A batch this large is flushed without waiting for the interval.
@@ -88,10 +88,10 @@ impl BesService {
     }
 
     /// The Tonic server for this service, with encoding and decoding limits
-    /// taken from `RBE_MAX_GRPC_MSG_SIZE`.
+    /// taken from `FERRIS_MAX_GRPC_MSG_SIZE`.
     pub fn into_service(self) -> PublishBuildEventServer<Self> {
         let max_msg_size =
-            rbe_core::env::parsed_or("RBE_MAX_GRPC_MSG_SIZE", DEFAULT_MAX_GRPC_MESSAGE_BYTES);
+            rbe_core::env::parsed_or("FERRIS_MAX_GRPC_MSG_SIZE", DEFAULT_MAX_GRPC_MESSAGE_BYTES);
         PublishBuildEventServer::new(self)
             .max_decoding_message_size(max_msg_size)
             .max_encoding_message_size(max_msg_size)

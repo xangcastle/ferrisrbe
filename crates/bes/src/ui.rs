@@ -23,7 +23,7 @@ const ENV_CONFIG_MARKER: &str = r#"<script id="env-config" type="application/jso
 
 /// The `env-config` script tag, rendered once from the environment.
 static ENV_CONFIG_SCRIPT: Lazy<String> = Lazy::new(|| {
-    let payload = env_config(|name| std::env::var(name).ok());
+    let payload = env_config(|name| rbe_core::env::var(name).ok());
     format!(
         r#"<script id="env-config" type="application/json">{}</script>"#,
         payload
@@ -32,7 +32,7 @@ static ENV_CONFIG_SCRIPT: Lazy<String> = Lazy::new(|| {
 
 /// The login settings of the SPA, as `var` reads them: the issuer of
 /// [`rbe_core::oidc::issuer`] as `OIDC_ISSUER` and the SPA's client
-/// (`RBE_OIDC_UI_CLIENT`, or `RBE_KEYCLOAK_UI_CLIENT` for one more release)
+/// (`FERRIS_OIDC_UI_CLIENT`, or `RBE_KEYCLOAK_UI_CLIENT` for one more release)
 /// as `OIDC_CLIENT_ID`. Without an issuer they are empty, and the SPA runs
 /// without login.
 fn env_config(var: impl Fn(&str) -> Option<String>) -> serde_json::Value {
@@ -40,7 +40,7 @@ fn env_config(var: impl Fn(&str) -> Option<String>) -> serde_json::Value {
     let Some(issuer) = rbe_core::oidc::issuer(var) else {
         return serde_json::json!({});
     };
-    let client = var("RBE_OIDC_UI_CLIENT")
+    let client = var("FERRIS_OIDC_UI_CLIENT")
         .or_else(|| var("RBE_KEYCLOAK_UI_CLIENT"))
         .unwrap_or_else(|| "ferris-rbe-ui".to_string());
     serde_json::json!({
@@ -204,8 +204,11 @@ mod tests {
         };
         assert_eq!(
             env_config(env(&[
-                ("RBE_OIDC_ISSUER", "https://tenant.okta.com/oauth2/default"),
-                ("RBE_OIDC_UI_CLIENT", "ferris"),
+                (
+                    "FERRIS_OIDC_ISSUER",
+                    "https://tenant.okta.com/oauth2/default"
+                ),
+                ("FERRIS_OIDC_UI_CLIENT", "ferris"),
                 ("RBE_KEYCLOAK_UI_CLIENT", "old"),
             ])),
             serde_json::json!({
@@ -215,7 +218,7 @@ mod tests {
         );
         assert_eq!(
             env_config(env(&[(
-                "RBE_OIDC_ISSUER",
+                "FERRIS_OIDC_ISSUER",
                 "https://kc.example.com/realms/acme"
             )])),
             serde_json::json!({

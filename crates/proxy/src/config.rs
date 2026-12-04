@@ -7,14 +7,14 @@ use std::time::Duration;
 use rbe_core::env::parsed_or;
 
 /// Environment variables read by [`ProxyConfig::from_env`].
-pub const ENV_ENABLED: &str = "RBE_PROXY_ENABLED";
-pub const ENV_DIR: &str = "RBE_PROXY_DIR";
-pub const ENV_MAX_SIZE_GB: &str = "RBE_PROXY_MAX_SIZE_GB";
-pub const ENV_MUTABLE_TTL_SECS: &str = "RBE_PROXY_MUTABLE_TTL_SECS";
-pub const ENV_UPSTREAM_TIMEOUT_SECS: &str = "RBE_PROXY_UPSTREAM_TIMEOUT_SECS";
-pub const ENV_ALLOWED_HOSTS: &str = "RBE_PROXY_ALLOWED_HOSTS";
-pub const ENV_PRIVATE_HOSTS: &str = "RBE_PROXY_PRIVATE_HOSTS";
-pub const ENV_MAX_BLOB_SIZE_MB: &str = "RBE_PROXY_MAX_BLOB_SIZE_MB";
+pub const ENV_ENABLED: &str = "FERRIS_PROXY_ENABLED";
+pub const ENV_DIR: &str = "FERRIS_PROXY_DIR";
+pub const ENV_MAX_SIZE_GB: &str = "FERRIS_PROXY_MAX_SIZE_GB";
+pub const ENV_MUTABLE_TTL_SECS: &str = "FERRIS_PROXY_MUTABLE_TTL_SECS";
+pub const ENV_UPSTREAM_TIMEOUT_SECS: &str = "FERRIS_PROXY_UPSTREAM_TIMEOUT_SECS";
+pub const ENV_ALLOWED_HOSTS: &str = "FERRIS_PROXY_ALLOWED_HOSTS";
+pub const ENV_PRIVATE_HOSTS: &str = "FERRIS_PROXY_PRIVATE_HOSTS";
+pub const ENV_MAX_BLOB_SIZE_MB: &str = "FERRIS_PROXY_MAX_BLOB_SIZE_MB";
 
 const DEFAULT_MAX_SIZE_GB: u64 = 50;
 const DEFAULT_MUTABLE_TTL_SECS: u64 = 300;
@@ -50,19 +50,19 @@ impl ProxyConfig {
     /// Load configuration from environment variables.
     ///
     /// Unset or unparsable numeric values fall back to their defaults. The
-    /// proxy is enabled unless `RBE_PROXY_ENABLED` is `0`, `false` or `no`.
+    /// proxy is enabled unless `FERRIS_PROXY_ENABLED` is `0`, `false` or `no`.
     pub fn from_env() -> Self {
-        let enabled = std::env::var(ENV_ENABLED)
+        let enabled = rbe_core::env::var(ENV_ENABLED)
             .ok()
             .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no"))
             .unwrap_or(true);
-        let dir = std::env::var(ENV_DIR)
+        let dir = rbe_core::env::var(ENV_DIR)
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from("/data/proxy"));
-        let allowed_hosts = std::env::var(ENV_ALLOWED_HOSTS)
+        let allowed_hosts = rbe_core::env::var(ENV_ALLOWED_HOSTS)
             .map(|v| parse_host_list(&v))
             .unwrap_or_default();
-        let private_hosts = std::env::var(ENV_PRIVATE_HOSTS)
+        let private_hosts = rbe_core::env::var(ENV_PRIVATE_HOSTS)
             .map(|v| parse_host_list(&v))
             .unwrap_or_default();
 

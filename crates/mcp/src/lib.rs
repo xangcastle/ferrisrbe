@@ -857,11 +857,11 @@ struct ExternalsParams {
 ///
 /// The SDK defaults to loopback-only (DNS-rebinding protection), which blocks
 /// access through a reverse proxy or ingress that preserves the original
-/// host. `RBE_MCP_ALLOWED_HOSTS` extends the list with public names
+/// host. `FERRIS_MCP_ALLOWED_HOSTS` extends the list with public names
 /// (comma-separated); requests must still present a valid credential when
-/// `RBE_AUTH_ENABLED` is on.
+/// `FERRIS_AUTH_ENABLED` is on.
 fn allowed_hosts_from_env() -> Option<Vec<String>> {
-    let raw = std::env::var("RBE_MCP_ALLOWED_HOSTS").ok()?;
+    let raw = rbe_core::env::var("FERRIS_MCP_ALLOWED_HOSTS").ok()?;
     let hosts: Vec<String> = raw
         .split(',')
         .map(|h| h.trim().to_string())
@@ -876,7 +876,7 @@ fn allowed_hosts_from_env() -> Option<Vec<String>> {
 
 /// The streamable-HTTP config of `/mcp`: stateless JSON responses, and the
 /// SDK's loopback `Host` allowlist (what `ferris-cli connect` sends through its
-/// port-forward) plus `extra_hosts` (`RBE_MCP_ALLOWED_HOSTS`, the public
+/// port-forward) plus `extra_hosts` (`FERRIS_MCP_ALLOWED_HOSTS`, the public
 /// name). `with_allowed_hosts` would replace the loopback entries instead.
 ///
 /// Any request carrying an `Origin` header is refused: MCP clients do not
@@ -963,13 +963,13 @@ mod tests {
 
     #[test]
     fn allowed_hosts_env_parses_and_defaults_to_none() {
-        std::env::remove_var("RBE_MCP_ALLOWED_HOSTS");
+        std::env::remove_var("FERRIS_MCP_ALLOWED_HOSTS");
         assert!(allowed_hosts_from_env().is_none());
 
-        std::env::set_var("RBE_MCP_ALLOWED_HOSTS", "rbe.example.com, localhost");
+        std::env::set_var("FERRIS_MCP_ALLOWED_HOSTS", "rbe.example.com, localhost");
         let hosts = allowed_hosts_from_env().unwrap();
         assert_eq!(hosts, vec!["rbe.example.com", "localhost"]);
-        std::env::remove_var("RBE_MCP_ALLOWED_HOSTS");
+        std::env::remove_var("FERRIS_MCP_ALLOWED_HOSTS");
     }
 
     #[test]
@@ -1114,7 +1114,7 @@ mod tests {
             )
             .await
             .unwrap_err();
-        assert!(error.message.contains("RBE_PROMETHEUS_URL"), "{error:?}");
+        assert!(error.message.contains("FERRIS_PROMETHEUS_URL"), "{error:?}");
     }
 
     #[tokio::test]

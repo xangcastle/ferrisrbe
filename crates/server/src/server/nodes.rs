@@ -1,10 +1,10 @@
-//! Node group of the worker Deployment, enabled by `RBE_AUTOSCALE_NODEGROUP`
-//! and `RBE_AUTOSCALE_EKS_CLUSTER` next to `RBE_AUTOSCALE_DEPLOYMENT`, and
-//! node group of the producer jobs, enabled by `RBE_SNAPSHOT_NODEGROUP` next
-//! to `RBE_SNAPSHOT_JOB_TEMPLATE`: the same sizing, with the pods of the jobs
+//! Node group of the worker Deployment, enabled by `FERRIS_AUTOSCALE_NODEGROUP`
+//! and `FERRIS_AUTOSCALE_EKS_CLUSTER` next to `FERRIS_AUTOSCALE_DEPLOYMENT`, and
+//! node group of the producer jobs, enabled by `FERRIS_SNAPSHOT_NODEGROUP` next
+//! to `FERRIS_SNAPSHOT_JOB_TEMPLATE`: the same sizing, with the pods of the jobs
 //! that have not finished as the demand instead of the Deployment's replicas.
 //!
-//! The leader keeps `ceil(replicas / RBE_AUTOSCALE_WORKERS_PER_NODE)` nodes in
+//! The leader keeps `ceil(replicas / FERRIS_AUTOSCALE_WORKERS_PER_NODE)` nodes in
 //! the EKS managed node group. Sizes come from the group's Auto Scaling group:
 //! after a termination the EKS `desiredSize` keeps the old value for minutes,
 //! and a worker asking for a node in that window waited for it. The group grows
@@ -60,16 +60,16 @@ pub struct NodegroupConfig {
 }
 
 impl NodegroupConfig {
-    /// `None` unless `RBE_AUTOSCALE_NODEGROUP` names the workers' node group.
+    /// `None` unless `FERRIS_AUTOSCALE_NODEGROUP` names the workers' node group.
     pub fn from_env(workers: &AutoscaleConfig) -> anyhow::Result<Option<Self>> {
         let var = rbe_core::env::non_empty;
-        let Some(nodegroup) = var("RBE_AUTOSCALE_NODEGROUP") else {
+        let Some(nodegroup) = var("FERRIS_AUTOSCALE_NODEGROUP") else {
             return Ok(None);
         };
-        let cluster = var("RBE_AUTOSCALE_EKS_CLUSTER").ok_or_else(|| {
-            anyhow::anyhow!("RBE_AUTOSCALE_NODEGROUP needs RBE_AUTOSCALE_EKS_CLUSTER")
+        let cluster = var("FERRIS_AUTOSCALE_EKS_CLUSTER").ok_or_else(|| {
+            anyhow::anyhow!("FERRIS_AUTOSCALE_NODEGROUP needs FERRIS_AUTOSCALE_EKS_CLUSTER")
         })?;
-        let workers_per_node = match var("RBE_AUTOSCALE_WORKERS_PER_NODE") {
+        let workers_per_node = match var("FERRIS_AUTOSCALE_WORKERS_PER_NODE") {
             Some(value) => value.parse::<usize>()?.max(1),
             None => 1,
         };
@@ -78,23 +78,23 @@ impl NodegroupConfig {
             nodegroup,
             workers_per_node,
             namespace: workers.namespace.clone(),
-            pod_selector: var("RBE_AUTOSCALE_POD_SELECTOR")
+            pod_selector: var("FERRIS_AUTOSCALE_POD_SELECTOR")
                 .unwrap_or_else(|| format!("app={}", workers.deployment)),
         }))
     }
 
-    /// The producer jobs' node group: `None` unless `RBE_SNAPSHOT_NODEGROUP`
-    /// names it. It shares `RBE_AUTOSCALE_EKS_CLUSTER`, and
-    /// `RBE_SNAPSHOT_JOBS_PER_NODE` (1) jobs fit a node.
+    /// The producer jobs' node group: `None` unless `FERRIS_SNAPSHOT_NODEGROUP`
+    /// names it. It shares `FERRIS_AUTOSCALE_EKS_CLUSTER`, and
+    /// `FERRIS_SNAPSHOT_JOBS_PER_NODE` (1) jobs fit a node.
     pub fn for_jobs(jobs: &SnapshotConfig) -> anyhow::Result<Option<Self>> {
         let var = rbe_core::env::non_empty;
-        let Some(nodegroup) = var("RBE_SNAPSHOT_NODEGROUP") else {
+        let Some(nodegroup) = var("FERRIS_SNAPSHOT_NODEGROUP") else {
             return Ok(None);
         };
-        let cluster = var("RBE_AUTOSCALE_EKS_CLUSTER").ok_or_else(|| {
-            anyhow::anyhow!("RBE_SNAPSHOT_NODEGROUP needs RBE_AUTOSCALE_EKS_CLUSTER")
+        let cluster = var("FERRIS_AUTOSCALE_EKS_CLUSTER").ok_or_else(|| {
+            anyhow::anyhow!("FERRIS_SNAPSHOT_NODEGROUP needs FERRIS_AUTOSCALE_EKS_CLUSTER")
         })?;
-        let workers_per_node = match var("RBE_SNAPSHOT_JOBS_PER_NODE") {
+        let workers_per_node = match var("FERRIS_SNAPSHOT_JOBS_PER_NODE") {
             Some(value) => value.parse::<usize>()?.max(1),
             None => 1,
         };

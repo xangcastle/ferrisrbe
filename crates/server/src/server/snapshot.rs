@@ -1,11 +1,11 @@
-//! Producer jobs, enabled by `RBE_SNAPSHOT_JOB_TEMPLATE`.
+//! Producer jobs, enabled by `FERRIS_SNAPSHOT_JOB_TEMPLATE`.
 //!
 //! The leader keeps the warm images of the CI's profiles at the head of the
-//! default branch (`RBE_SNAPSHOT_BRANCH`, `main`): every
-//! `RBE_SNAPSHOT_INTERVAL_SECS` it finds the profiles whose newest image is
+//! default branch (`FERRIS_SNAPSHOT_BRANCH`, `main`): every
+//! `FERRIS_SNAPSHOT_INTERVAL_SECS` it finds the profiles whose newest image is
 //! of an older commit and that no producer holds ([`WarmLeases::stale`]),
 //! and launches a Kubernetes Job for each one that has none running, up to
-//! `RBE_SNAPSHOT_MAX_JOBS` at once. A job runs one stateless round
+//! `FERRIS_SNAPSHOT_MAX_JOBS` at once. A job runs one stateless round
 //! (`ferris-runner produce --once`) with `FERRIS_PROFILE` naming its profile, and
 //! goes away when it is done. The template is a `batch/v1` Job as JSON; the
 //! leader adds a name, the profile label and `FERRIS_PROFILE`. It is read
@@ -14,16 +14,16 @@
 //!
 //! The branch head comes from the BES: the newest build of the branch per
 //! repository, so a profile is behind only once CI built the new commit.
-//! Only profiles a job can warm qualify: of `RBE_SNAPSHOT_ORIGINS` (any when
-//! empty), with their paths under `RBE_SNAPSHOT_CACHE`, and with at least
-//! `RBE_SNAPSHOT_MIN_BUILDS` builds in the profiles' window: every image
+//! Only profiles a job can warm qualify: of `FERRIS_SNAPSHOT_ORIGINS` (any when
+//! empty), with their paths under `FERRIS_SNAPSHOT_CACHE`, and with at least
+//! `FERRIS_SNAPSHOT_MIN_BUILDS` builds in the profiles' window: every image
 //! costs a round and 14-24 GB on each CI node that mounts it, which a
 //! profile built a dozen times a day does not repay. A profile that already
 //! serves an image needs only a quarter of that count: after an outage or a
 //! leader restart its builds come back one job at a time, and waiting for
 //! them to reach the threshold left its jobs cold for an hour; the floor
 //! keeps a rarely built profile from renewing its own image forever.
-//! An image younger than `RBE_SNAPSHOT_MIN_AGE_SECS` is not behind yet: a
+//! An image younger than `FERRIS_SNAPSHOT_MIN_AGE_SECS` is not behind yet: a
 //! burst of commits then costs one round per profile, not one per commit,
 //! and the nodes pull one image instead of several.
 
@@ -73,10 +73,10 @@ pub struct SnapshotConfig {
 }
 
 impl SnapshotConfig {
-    /// `None` unless `RBE_SNAPSHOT_JOB_TEMPLATE` names the job template file.
+    /// `None` unless `FERRIS_SNAPSHOT_JOB_TEMPLATE` names the job template file.
     pub fn from_env() -> anyhow::Result<Option<Self>> {
         let var = rbe_core::env::non_empty;
-        let Some(path) = var("RBE_SNAPSHOT_JOB_TEMPLATE") else {
+        let Some(path) = var("FERRIS_SNAPSHOT_JOB_TEMPLATE") else {
             return Ok(None);
         };
         let template = PathBuf::from(&path);
@@ -86,15 +86,15 @@ impl SnapshotConfig {
         Ok(Some(Self {
             namespace,
             template,
-            max_jobs: number("RBE_SNAPSHOT_MAX_JOBS", 4)? as usize,
-            branch: var("RBE_SNAPSHOT_BRANCH").unwrap_or_else(|| "main".into()),
-            interval: Duration::from_secs(number("RBE_SNAPSHOT_INTERVAL_SECS", 60)?),
-            origins: var("RBE_SNAPSHOT_ORIGINS")
+            max_jobs: number("FERRIS_SNAPSHOT_MAX_JOBS", 4)? as usize,
+            branch: var("FERRIS_SNAPSHOT_BRANCH").unwrap_or_else(|| "main".into()),
+            interval: Duration::from_secs(number("FERRIS_SNAPSHOT_INTERVAL_SECS", 60)?),
+            origins: var("FERRIS_SNAPSHOT_ORIGINS")
                 .map(|o| o.split_whitespace().map(String::from).collect())
                 .unwrap_or_default(),
-            cache_dir: var("RBE_SNAPSHOT_CACHE").unwrap_or_else(|| "/home/podman/.cache".into()),
-            min_builds: number("RBE_SNAPSHOT_MIN_BUILDS", 0)?,
-            min_age: Duration::from_secs(number("RBE_SNAPSHOT_MIN_AGE_SECS", 0)?),
+            cache_dir: var("FERRIS_SNAPSHOT_CACHE").unwrap_or_else(|| "/home/podman/.cache".into()),
+            min_builds: number("FERRIS_SNAPSHOT_MIN_BUILDS", 0)?,
+            min_age: Duration::from_secs(number("FERRIS_SNAPSHOT_MIN_AGE_SECS", 0)?),
         }))
     }
 

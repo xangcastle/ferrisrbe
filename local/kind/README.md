@@ -57,7 +57,7 @@ replicas.
 
 `warm` needs volumes whose usage differs per replica: in kind the PVCs share
 the node's disk, so start the cluster with `FERRIS_KIND_TMPFS=1 ./up.sh`
-(a tmpfs per replica and `RBE_LEADER_HANDOVER_MIN_GB=1`).
+(a tmpfs per replica and `FERRIS_LEADER_HANDOVER_MIN_GB=1`).
 
 ## Executions across a leader change: `queue.sh`
 
@@ -107,7 +107,7 @@ latency first: `./netem.sh 20` (milliseconds; `./netem.sh off`).
 
 ## BES size cap: `bes-cap.sh`
 
-`./bes-cap.sh` sets `RBE_BES_MAX_SIZE_GB` (`CAP_GB`, 0.0015) with a
+`./bes-cap.sh` sets `FERRIS_BES_MAX_SIZE_GB` (`CAP_GB`, 0.0015) with a
 retention pass every 5 s (checked every 30 s) and the archive synced every
 10 s, then runs four streams of 6 small builds with BES against the leader.
 It passes when every build succeeds, both replicas end under the cap with a
@@ -120,12 +120,12 @@ archive and comes back under the cap.
 | 2026-10-23 | 24/24  | 1272 and 1264 of 1464 KB | 0 and 0       | 122 builds fetched, 1348 KB |
 
 The empty standby fetches every archived build: kind sets no
-`RBE_BES_MAX_RETENTION_DAYS`, which bounds the bootstrap, and the floor is
+`FERRIS_BES_MAX_RETENTION_DAYS`, which bounds the bootstrap, and the floor is
 on the lost volume. The size cap trims it at its first pass.
 
 ## Worker autoscaler: `autoscale.sh`
 
-`./autoscale.sh` turns on the leader's autoscaler (`RBE_AUTOSCALE_*` on the
+`./autoscale.sh` turns on the leader's autoscaler (`FERRIS_AUTOSCALE_*` on the
 StatefulSet, `deployments/scale` on the Role) with 4 slots per worker, at most
 3 workers and `SCALE_DOWN` seconds (15) before scaling down. From zero workers
 it builds 9 actions of 10 s and 3 of 60 s, and passes when the build succeeds,
@@ -137,14 +137,14 @@ long actions, and the Deployment ends at zero.
 | 2026-10-23 | 63 s  | 3            | 0            | 65 s         |
 
 kind has no node group, so the node half of the autoscaler
-(`RBE_AUTOSCALE_NODEGROUP`, `crates/server/src/server/nodes.rs`) is covered only by unit
+(`FERRIS_AUTOSCALE_NODEGROUP`, `crates/server/src/server/nodes.rs`) is covered only by unit
 tests against a fake pool; its EKS and Auto Scaling calls were checked
 read-only against the real APIs.
 
 ## Per-action sandbox: `sandbox.sh`
 
 `./sandbox.sh` runs the same probe actions twice against the worker, first
-with `RBE_WORKER_SANDBOX=off` as a control and then with `bwrap`. The probes
+with `FERRIS_WORKER_SANDBOX=off` as a control and then with `bwrap`. The probes
 check:
 
 - TCP to `rbe-cache:9094`, with and without `Network=on`;

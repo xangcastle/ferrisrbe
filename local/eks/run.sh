@@ -156,7 +156,7 @@ job() { # name, step, node, closed, privileged, then env pairs
 import json, sys
 job, step, node, closed, privileged, image, *pairs = sys.argv[1:]
 secret = lambda key: {"secretKeyRef": {"name": "ferris-tokens", "key": key}}
-env = [{"name": "RBE_CI_TOKEN", "valueFrom": secret("client")}, {"name": "WORKER_TOKEN", "valueFrom": secret("worker")},
+env = [{"name": "FERRIS_CI_TOKEN", "valueFrom": secret("client")}, {"name": "WORKER_TOKEN", "valueFrom": secret("worker")},
        {"name": "POD_NAME", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}}]
 env += [{"name": "CLOSED", "value": closed}]
 env += [dict(zip(("name", "value"), pair.split("=", 1))) for pair in pairs]

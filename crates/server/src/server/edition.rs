@@ -1,4 +1,4 @@
-//! The edition the server runs as, from `RBE_EDITION`: `pro`, the default,
+//! The edition the server runs as, from `FERRIS_EDITION`: `pro`, the default,
 //! or `community`. The community edition is the cache and remote execution;
 //! warm images (the producer and prefetch Jobs) are the pro edition's, and a
 //! community server leaves them off even when they are configured, saying
@@ -6,7 +6,7 @@
 
 use tracing::warn;
 
-/// What `RBE_EDITION` names.
+/// What `FERRIS_EDITION` names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Edition {
     Community,
@@ -17,14 +17,14 @@ impl Edition {
     /// The edition in the environment; an unknown name is an error, so a typo
     /// does not turn features off or on.
     pub fn from_env() -> anyhow::Result<Self> {
-        Self::parse(rbe_core::env::non_blank("RBE_EDITION").as_deref())
+        Self::parse(rbe_core::env::non_blank("FERRIS_EDITION").as_deref())
     }
 
     fn parse(value: Option<&str>) -> anyhow::Result<Self> {
         match value {
             None | Some("pro") => Ok(Self::Pro),
             Some("community") => Ok(Self::Community),
-            Some(other) => anyhow::bail!("RBE_EDITION must be community or pro, not {other:?}"),
+            Some(other) => anyhow::bail!("FERRIS_EDITION must be community or pro, not {other:?}"),
         }
     }
 
@@ -45,7 +45,7 @@ impl Edition {
         match (self, config) {
             (Self::Community, Ok(Some(_))) => {
                 warn!(
-                    "{what} disabled: warm images are not in the community edition (RBE_EDITION)"
+                    "{what} disabled: warm images are not in the community edition (FERRIS_EDITION)"
                 );
                 Ok(None)
             }
@@ -67,7 +67,7 @@ mod tests {
             Edition::Community
         );
         let error = Edition::parse(Some("Pro")).unwrap_err();
-        assert!(error.to_string().contains("RBE_EDITION"), "{error}");
+        assert!(error.to_string().contains("FERRIS_EDITION"), "{error}");
     }
 
     #[test]

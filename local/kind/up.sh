@@ -33,8 +33,8 @@ claims = """  volumeClaimTemplates:
 """
 assert s.count(claims) == 1
 s = s.replace(claims, "      volumes: [{name: data, emptyDir: {medium: Memory, sizeLimit: 3Gi}}]\n")
-lease = "        - {name: RBE_LEADER_LEASE, value: rbe-cache}\n"
-s = s.replace(lease, lease + '        - {name: RBE_LEADER_HANDOVER_MIN_GB, value: "1"}\n')
+lease = "        - {name: FERRIS_LEADER_LEASE, value: rbe-cache}\n"
+s = s.replace(lease, lease + '        - {name: FERRIS_LEADER_HANDOVER_MIN_GB, value: "1"}\n')
 sys.stdout.write(s)
 EOF
 else

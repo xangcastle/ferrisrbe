@@ -10,8 +10,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 cap_gb=${CAP_GB:-0.0015}
 cap_kb=$(python3 -c "print(int($cap_gb * 1e9 / 1024))")
-k set env sts/rbe-cache RBE_BES_MAX_SIZE_GB="$cap_gb" RBE_BES_RETENTION_INTERVAL_SECS=5 \
-  RBE_BES_ARCHIVE_SYNC_SECS=10 >/dev/null
+k set env sts/rbe-cache FERRIS_BES_MAX_SIZE_GB="$cap_gb" FERRIS_BES_RETENTION_INTERVAL_SECS=5 \
+  FERRIS_BES_ARCHIVE_SYNC_SECS=10 >/dev/null
 k rollout status sts/rbe-cache --timeout=600s >/dev/null
 wait_replicas_ready
 

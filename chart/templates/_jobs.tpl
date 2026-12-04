@@ -1,7 +1,7 @@
 {{- define "ferrisrbe.runnerEnv" -}}
 {{- include "ferrisrbe.runnerEnvBase" . }}
 {{- if .Values.auth.enabled }}
-- name: RBE_CI_TOKEN
+- name: FERRIS_CI_TOKEN
   valueFrom:
     secretKeyRef:
       name: {{ default (include "ferrisrbe.tokensSecret" .) .Values.runner.tokenSecret.name }}
@@ -15,10 +15,10 @@
   value: C.UTF-8
 - name: FERRIS_API_URL
   value: {{ printf "http://%s:8080" $fullname | quote }}
-- name: RBE_ENDPOINT
+- name: FERRIS_ENDPOINT
   value: {{ printf "http://%s-data:9094" $fullname | quote }}
-- name: RBE_TOKEN_ENV
-  value: RBE_CI_TOKEN
+- name: FERRIS_TOKEN_ENV
+  value: FERRIS_CI_TOKEN
 {{- with .Values.runner.cacheDir }}
 - name: FERRIS_CACHE
   value: {{ . | quote }}
@@ -270,7 +270,7 @@ spec:
       env:
         {{- include "ferrisrbe.runnerEnvBase" $ | nindent 8 }}
         {{- if $.Values.auth.enabled }}
-        - name: RBE_CI_TOKEN
+        - name: FERRIS_CI_TOKEN
           valueFrom:
             secretKeyRef:
               name: {{ default (include "ferrisrbe.tokensSecret" $) .tokenSecret.name }}

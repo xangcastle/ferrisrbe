@@ -1,28 +1,28 @@
 //! Authentication of the HTTP and gRPC surfaces.
 //!
 //! Both accept the same credentials: a configured static token, or an RS256
-//! access token issued by the OpenID Connect issuer in `RBE_OIDC_ISSUER`
+//! access token issued by the OpenID Connect issuer in `FERRIS_OIDC_ISSUER`
 //! (or, for one more release, the Keycloak realm in `RBE_KEYCLOAK_URL` and
 //! `RBE_KEYCLOAK_REALM`), whose signing keys come from the `jwks_uri` of its
 //! discovery document. Without an issuer only static tokens are accepted.
 //!
-//! - HTTP (`RBE_AUTH_ENABLED`): `/api/*` and `/mcp` are protected. Probes
+//! - HTTP (`FERRIS_AUTH_ENABLED`): `/api/*` and `/mcp` are protected. Probes
 //!   (`/healthz`, `/readyz`, `/metrics`), the pull-through proxy and the SPA
 //!   stay open: Bazel's downloader cannot do OIDC, and the SPA is useless
 //!   without an authorized API.
-//! - gRPC (`RBE_GRPC_AUTH_ENABLED`): every call to the REAPI, BES, Remote
+//! - gRPC (`FERRIS_GRPC_AUTH_ENABLED`): every call to the REAPI, BES, Remote
 //!   Asset and worker services is protected, except load-balancer health
 //!   checks. Bazel presents the credential through `--credential_helper`, so
 //!   the token never appears on a command line recorded by the BES.
 //!
 //! Over gRPC a credential has a [`Role`]. Worker tokens
-//! (`RBE_AUTH_WORKER_TOKENS`) only reach the worker stream and the CAS; every
+//! (`FERRIS_AUTH_WORKER_TOKENS`) only reach the worker stream and the CAS; every
 //! other credential reaches everything but the worker stream, so a client
 //! token cannot register as a worker and receive other builds' actions, and
 //! a worker token cannot write the Action Cache or read the BES. Keycloak
 //! tokens, the developers' laptops, cannot write the Action Cache either:
 //! only CI's static tokens publish results that every build then trusts.
-//! Read-only static tokens (`RBE_AUTH_READONLY_TOKENS`) get the developers'
+//! Read-only static tokens (`FERRIS_AUTH_READONLY_TOKENS`) get the developers'
 //! role, for headless clients that run code nobody reviewed, like the agent
 //! sandboxes and the ferris-ci runs.
 //!
@@ -83,8 +83,8 @@ const WORKER_PATH_PREFIXES: &[&str] = &[
 const VERIFIED_TOKEN_TTL: Duration = Duration::from_secs(300);
 const VERIFIED_TOKEN_CAPACITY: u64 = 10_000;
 
-/// Who may call the protected HTTP surfaces, from the `RBE_AUTH_*` and
-/// `RBE_OIDC_*` environment.
+/// Who may call the protected HTTP surfaces, from the `FERRIS_AUTH_*` and
+/// `FERRIS_OIDC_*` environment.
 #[derive(Debug, Clone)]
 pub struct AuthConfig {
     /// When `false`, every HTTP request passes through unauthenticated.
@@ -96,11 +96,11 @@ pub struct AuthConfig {
     pub issuer: Option<String>,
     /// Empty list accepts any `azp`; otherwise the token client must match.
     pub allowed_clients: Vec<String>,
-    /// Realm role every Keycloak token must carry (`RBE_AUTH_REQUIRED_ROLE`);
+    /// Realm role every Keycloak token must carry (`FERRIS_AUTH_REQUIRED_ROLE`);
     /// `None` accepts any user of the realm.
     pub required_role: Option<String>,
     /// Keycloak group every token must carry in its `groups` claim
-    /// (`RBE_AUTH_REQUIRED_GROUP`), by name or full path; its subgroups count
+    /// (`FERRIS_AUTH_REQUIRED_GROUP`), by name or full path; its subgroups count
     /// too. `None` accepts any group.
     pub required_group: Option<String>,
     /// Long-lived bearer tokens for headless clients that cannot run the
@@ -116,29 +116,29 @@ pub struct AuthConfig {
     /// How credentials map to tenants; off unless configured.
     pub tenancy: TenancyConfig,
     /// Realm role that lets a Keycloak token manage agent sandboxes
-    /// (`RBE_SANDBOX_ROLE`); `None` lets no token.
+    /// (`FERRIS_SANDBOX_ROLE`); `None` lets no token.
     pub sandbox_role: Option<String>,
     /// Where the issuer's tokens carry roles, groups, client and user.
     pub claims: ClaimMapping,
 }
 
 /// Where an issuer's access tokens carry what the server reads, from
-/// `RBE_OIDC_*_CLAIM`. Each is a claim name, tried whole first and then as a
+/// `FERRIS_OIDC_*_CLAIM`. Each is a claim name, tried whole first and then as a
 /// dotted path (`realm_access.roles`), so namespaced claims that are URLs
 /// still work; the client and user names take a comma-separated list, the
 /// first claim present winning. The defaults read Keycloak's tokens.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClaimMapping {
-    /// `RBE_OIDC_ROLES_CLAIM`: Keycloak's realm roles; Entra's `roles`.
+    /// `FERRIS_OIDC_ROLES_CLAIM`: Keycloak's realm roles; Entra's `roles`.
     pub roles: String,
-    /// `RBE_OIDC_GROUPS_CLAIM`: `groups` in Keycloak, Okta and Entra.
+    /// `FERRIS_OIDC_GROUPS_CLAIM`: `groups` in Keycloak, Okta and Entra.
     pub groups: String,
-    /// `RBE_OIDC_CLIENT_CLAIM`: `azp`; Okta's `cid`, Entra v1's `appid`.
+    /// `FERRIS_OIDC_CLIENT_CLAIM`: `azp`; Okta's `cid`, Entra v1's `appid`.
     pub client: Vec<String>,
-    /// `RBE_OIDC_USERNAME_CLAIM`: `preferred_username`; the client stands in
+    /// `FERRIS_OIDC_USERNAME_CLAIM`: `preferred_username`; the client stands in
     /// for a token without one, a service account's.
     pub user: Vec<String>,
-    /// `RBE_OIDC_PRINCIPAL_PREFIX`: what a user's principal name starts with,
+    /// `FERRIS_OIDC_PRINCIPAL_PREFIX`: what a user's principal name starts with,
     /// `keycloak:` by default, which audit records and sandbox owners keep.
     pub principal_prefix: String,
 }
@@ -160,15 +160,16 @@ impl ClaimMapping {
         let var = rbe_core::env::non_blank;
         let default = Self::default();
         Self {
-            roles: var("RBE_OIDC_ROLES_CLAIM").unwrap_or(default.roles),
-            groups: var("RBE_OIDC_GROUPS_CLAIM").unwrap_or(default.groups),
-            client: var("RBE_OIDC_CLIENT_CLAIM")
+            roles: var("FERRIS_OIDC_ROLES_CLAIM").unwrap_or(default.roles),
+            groups: var("FERRIS_OIDC_GROUPS_CLAIM").unwrap_or(default.groups),
+            client: var("FERRIS_OIDC_CLIENT_CLAIM")
                 .map(|list| comma_separated(&list))
                 .unwrap_or(default.client),
-            user: var("RBE_OIDC_USERNAME_CLAIM")
+            user: var("FERRIS_OIDC_USERNAME_CLAIM")
                 .map(|list| comma_separated(&list))
                 .unwrap_or(default.user),
-            principal_prefix: var("RBE_OIDC_PRINCIPAL_PREFIX").unwrap_or(default.principal_prefix),
+            principal_prefix: var("FERRIS_OIDC_PRINCIPAL_PREFIX")
+                .unwrap_or(default.principal_prefix),
         }
     }
 
@@ -220,33 +221,35 @@ fn comma_separated(list: &str) -> Vec<String> {
 impl AuthConfig {
     pub fn from_env() -> Self {
         let flag = |name: &str| {
-            std::env::var(name)
+            rbe_core::env::var(name)
                 .map(|v| v == "true" || v == "1")
                 .unwrap_or(false)
         };
-        let enabled = flag("RBE_AUTH_ENABLED");
-        let grpc_enabled = flag("RBE_GRPC_AUTH_ENABLED");
-        let issuer = rbe_core::oidc::issuer(|name| std::env::var(name).ok());
+        let enabled = flag("FERRIS_AUTH_ENABLED");
+        let grpc_enabled = flag("FERRIS_GRPC_AUTH_ENABLED");
+        let issuer = rbe_core::oidc::issuer(|name| rbe_core::env::var(name).ok());
         if let Some(issuer) = issuer.as_ref().filter(|issuer| issuer.from_keycloak_names) {
             warn!(
-                "RBE_KEYCLOAK_URL and RBE_KEYCLOAK_REALM are read as RBE_OIDC_ISSUER={}; set it, they stop being read in the next release",
+                "RBE_KEYCLOAK_URL and RBE_KEYCLOAK_REALM are read as FERRIS_OIDC_ISSUER={}; set it, they stop being read in the next release",
                 issuer.url
             );
         }
         let allowed_clients =
-            comma_separated(&std::env::var("RBE_AUTH_ALLOWED_CLIENTS").unwrap_or_default());
+            comma_separated(&rbe_core::env::var("FERRIS_AUTH_ALLOWED_CLIENTS").unwrap_or_default());
         let non_blank = rbe_core::env::non_blank;
-        let required_role = non_blank("RBE_AUTH_REQUIRED_ROLE");
-        let required_group = non_blank("RBE_AUTH_REQUIRED_GROUP");
+        let required_role = non_blank("FERRIS_AUTH_REQUIRED_ROLE");
+        let required_group = non_blank("FERRIS_AUTH_REQUIRED_GROUP");
         let static_tokens =
-            comma_separated(&std::env::var("RBE_AUTH_STATIC_TOKENS").unwrap_or_default());
+            comma_separated(&rbe_core::env::var("FERRIS_AUTH_STATIC_TOKENS").unwrap_or_default());
         let worker_tokens =
-            comma_separated(&std::env::var("RBE_AUTH_WORKER_TOKENS").unwrap_or_default());
+            comma_separated(&rbe_core::env::var("FERRIS_AUTH_WORKER_TOKENS").unwrap_or_default());
         let readonly_tokens =
-            comma_separated(&std::env::var("RBE_AUTH_READONLY_TOKENS").unwrap_or_default());
+            comma_separated(&rbe_core::env::var("FERRIS_AUTH_READONLY_TOKENS").unwrap_or_default());
         let (tenancy, invalid) = TenancyConfig::from_env();
         if !invalid.is_empty() {
-            warn!("RBE_TENANT_GROUPS: skipping entries that are not <group>=<tenant>: {invalid:?}");
+            warn!(
+                "FERRIS_TENANT_GROUPS: skipping entries that are not <group>=<tenant>: {invalid:?}"
+            );
         }
         Self {
             enabled,
@@ -259,7 +262,7 @@ impl AuthConfig {
             readonly_tokens,
             worker_tokens,
             tenancy,
-            sandbox_role: non_blank("RBE_SANDBOX_ROLE"),
+            sandbox_role: non_blank("FERRIS_SANDBOX_ROLE"),
             claims: ClaimMapping::from_env(),
         }
     }
@@ -295,7 +298,7 @@ pub enum AuthError {
     #[error("invalid discovery document: {0}")]
     Discovery(String),
 
-    #[error("no OIDC issuer configured (RBE_OIDC_ISSUER)")]
+    #[error("no OIDC issuer configured (FERRIS_OIDC_ISSUER)")]
     NoIssuer,
 
     #[error("a {role:?} credential may not call {path}", role = .0.role, path = .1)]

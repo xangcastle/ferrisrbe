@@ -62,22 +62,22 @@ cp -f "$(bzl info bazel-bin 2>/dev/null)/$ferris_bin/ferris-server" "$state/bin/
 cp -f "$(bzl info execution_root 2>/dev/null)/$(bzl cquery --output=files ${ferris}//oci:worker.arm64 2>/dev/null)" "$state/bin/worker"
 
 for _ in $(seq 1 90); do curl -sf "$realm_url" >/dev/null && break; sleep 2; done
-env RUST_LOG=info RBE_BIND_ADDRESS=0.0.0.0 RBE_PORT=$grpc_port RBE_HTTP_PORT=$http_port \
-  RBE_CACHE_DIR="$state/server" RBE_BES_DATA_DIR="$state/server/bes" \
-  RBE_GRPC_AUTH_ENABLED=true RBE_AUTH_ENABLED=true \
+env RUST_LOG=info FERRIS_BIND_ADDRESS=0.0.0.0 FERRIS_PORT=$grpc_port FERRIS_HTTP_PORT=$http_port \
+  FERRIS_CACHE_DIR="$state/server" FERRIS_BES_DATA_DIR="$state/server/bes" \
+  FERRIS_GRPC_AUTH_ENABLED=true FERRIS_AUTH_ENABLED=true \
   RBE_KEYCLOAK_URL="http://localhost:$kc_port" RBE_KEYCLOAK_REALM=ferris-test \
-  RBE_AUTH_REQUIRED_ROLE=ferrisrbe-user \
-  RBE_TENANT_GROUP_PREFIX=/tenants/ RBE_TENANT_OPERATOR_ROLE=ferrisrbe-admin \
-  RBE_AUTH_STATIC_TOKENS=acme:acme-ci-token RBE_AUTH_WORKER_TOKENS=worker-token,acme:acme-worker-token \
+  FERRIS_AUTH_REQUIRED_ROLE=ferrisrbe-user \
+  FERRIS_TENANT_GROUP_PREFIX=/tenants/ FERRIS_TENANT_OPERATOR_ROLE=ferrisrbe-admin \
+  FERRIS_AUTH_STATIC_TOKENS=acme:acme-ci-token FERRIS_AUTH_WORKER_TOKENS=worker-token,acme:acme-worker-token \
   "$state/bin/server" >"$state/server.log" 2>&1 &
 server_pid=$!
 for _ in $(seq 1 60); do curl -sf "localhost:$http_port/readyz" >/dev/null && break; sleep 1; done
 # start_worker <container> <id> <token>
 start_worker() {
-  podman run -d --name "$1" -v "$state/bin:/app:ro,z" -e RUST_LOG=info -e WORKER_ID="$2" \
-    -e SERVER_ENDPOINT="http://host.containers.internal:$grpc_port" \
-    -e CAS_ENDPOINT="http://host.containers.internal:$grpc_port" -e RBE_WORKER_TOKEN="$3" \
-    -e MAX_CONCURRENT=8 -e WORKDIR=/workspace -e WORKER_LABELS=os=linux,arch=arm64 \
+  podman run -d --name "$1" -v "$state/bin:/app:ro,z" -e RUST_LOG=info -e FERRIS_WORKER_ID="$2" \
+    -e FERRIS_SERVER_ENDPOINT="http://host.containers.internal:$grpc_port" \
+    -e FERRIS_CAS_ENDPOINT="http://host.containers.internal:$grpc_port" -e FERRIS_WORKER_TOKEN="$3" \
+    -e FERRIS_MAX_CONCURRENT=8 -e FERRIS_WORKDIR=/workspace -e FERRIS_WORKER_LABELS=os=linux,arch=arm64 \
     docker.io/library/debian:bookworm-slim /app/worker >/dev/null
   sleep 5
 }

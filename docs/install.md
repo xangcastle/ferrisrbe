@@ -12,6 +12,14 @@ Graviton's. Each release publishes the server and worker images
 defaults) and an archive with `ferris-runner` and the `criu` it was tested
 with, for your runner image; you can also build them from this repository.
 
+The server, the worker and `ferris-runner` are configured with `FERRIS_*`
+variables. For one more release each one is also read under its former
+`RBE_*` name, and the worker's `FERRIS_SERVER_ENDPOINT`, `FERRIS_CAS_ENDPOINT`,
+`FERRIS_WORKDIR`, `FERRIS_WORKER_ID`, `FERRIS_WORKER_TYPE`,
+`FERRIS_WORKER_LABELS`, `FERRIS_MAX_CONCURRENT` and
+`FERRIS_DRAIN_TIMEOUT_SECS` under their names without the prefix; the
+process warns once for each old name it reads.
+
 ## What the cluster needs
 
 | For                         | Needs |
@@ -144,8 +152,8 @@ how the server learns the job's profile and the head of the default branch.
 
 - **GitLab Runner** (Kubernetes executor): `privileged = true`, the runner
   image as `image`, `FERRIS_API_URL` (`http://ferrisrbe.<namespace>:8080`),
-  `RBE_ENDPOINT` and `RBE_TOKEN_ENV=RBE_CI_TOKEN` in `environment`, the
-  client token as the CI variable `RBE_CI_TOKEN`, host paths
+  `FERRIS_ENDPOINT` and `FERRIS_TOKEN_ENV=FERRIS_CI_TOKEN` in `environment`, the
+  client token as the CI variable `FERRIS_CI_TOKEN`, host paths
   `/var/lib/ferris-central` and `/var/lib/ferris-metrics` mounted at the same
   paths, an `emptyDir` at `/scratch`, and the two lines above in
   `pre_build_script`.

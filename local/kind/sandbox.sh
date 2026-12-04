@@ -35,7 +35,7 @@ genrule(name = "workdir", outs = ["workdir.txt"], cmd = "ls -A /workspace | wc -
 genrule(
     name = "worker_env",
     outs = ["worker_env.txt"],
-    cmd = "tr '\\0' '\\n' </proc/1/environ 2>/dev/null | grep -q '^WORKDIR=' && echo readable > $@ || echo denied > $@",
+    cmd = "tr '\\0' '\\n' </proc/1/environ 2>/dev/null | grep -q '^FERRIS_WORKDIR=' && echo readable > $@ || echo denied > $@",
     exec_properties = ON,
 )
 
@@ -75,9 +75,9 @@ probes="net_off net_on token workdir worker_env caps attacker"
 run_probes() {
   local mode=$1 out="$state/sandbox-$1"
   if [[ $mode == off ]]; then
-    k set env deploy/rbe-worker RBE_WORKER_SANDBOX- >/dev/null
+    k set env deploy/rbe-worker FERRIS_WORKER_SANDBOX- >/dev/null
   else
-    k set env deploy/rbe-worker RBE_WORKER_SANDBOX=bwrap >/dev/null
+    k set env deploy/rbe-worker FERRIS_WORKER_SANDBOX=bwrap >/dev/null
   fi
   k rollout status deploy/rbe-worker --timeout=300s >/dev/null
   if [[ $mode != off ]]; then

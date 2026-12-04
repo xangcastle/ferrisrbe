@@ -245,7 +245,7 @@ generation lands in the same chunk with the same bytes, so a generation
 uploads only what changed. The manifest is recorded in the Action Cache under
 the image name, which keeps it within the caller's tenant.
 
-With `RBE_API_URL` (a producer always has it) "already there" means on S3,
+With `FERRIS_API_URL` (a producer always has it) "already there" means on S3,
 where jobs read the chunks: `POST /api/cas/urls` asks S3, not the server's
 disk, and `PUT /api/cas/blobs/{hash}/{size}` stores a chunk on S3 only, after
 the server checks its bytes against the digest. Before recording the
@@ -272,7 +272,7 @@ leader, which keeps published images only in memory.
 directory by default). `image pull --name <name> <file>` rebuilds the sparse
 file, fetching `--jobs <N>` chunks at once (16), verifying every
 chunk against its digest and leaving zero runs as holes, and prints the
-metadata given to `push --meta`. With `RBE_API_URL` it reads the chunks
+metadata given to `push --meta`. With `FERRIS_API_URL` it reads the chunks
 straight from S3 through URLs the server signs (`POST /api/cas/urls`), so many
 nodes pulling at once do not share the server's bandwidth with the builds; a
 chunk without a URL, or whose URL fails, comes over ByteStream. S3 has 5 s to
@@ -379,12 +379,12 @@ No dm-thin pool is needed: the image file is the volume.
 
 With `FERRIS_PROFILE` set, the lease asks for that profile (`want`) and gets
 it whenever it is eligible and nobody holds it. That is how the leader's
-producer jobs (`RBE_SNAPSHOT_JOB_TEMPLATE`, `crates/server/src/server/snapshot.rs`) run:
-every `RBE_SNAPSHOT_INTERVAL_SECS` the leader finds the profiles whose newest
-image is behind the head of `RBE_SNAPSHOT_BRANCH`, as the newest build of
+producer jobs (`FERRIS_SNAPSHOT_JOB_TEMPLATE`, `crates/server/src/server/snapshot.rs`) run:
+every `FERRIS_SNAPSHOT_INTERVAL_SECS` the leader finds the profiles whose newest
+image is behind the head of `FERRIS_SNAPSHOT_BRANCH`, as the newest build of
 that branch in the BES names it, and launches a Job from the template for
-each one that has none running, up to `RBE_SNAPSHOT_MAX_JOBS`. An image
-younger than `RBE_SNAPSHOT_MIN_AGE_SECS` does not count as behind: when
+each one that has none running, up to `FERRIS_SNAPSHOT_MAX_JOBS`. An image
+younger than `FERRIS_SNAPSHOT_MIN_AGE_SECS` does not count as behind: when
 commits land faster than that, each profile gets one round per interval
 instead of one per commit (nine profiles took ~30 min of producer time and
 a full prefetch on every CI node per commit, 2026-11-08).
@@ -403,9 +403,9 @@ no served manifest named.
 The kept generations live in S3 as long as they are kept, whatever the
 lifecycle: jobs read their chunks straight from S3, so no disk renews them,
 and a chunk two generations share keeps the age of the first one that
-pushed it. Every `RBE_CAS_S3_REFRESH_EVERY_SECS` the leader renews the
+pushed it. Every `FERRIS_CAS_S3_REFRESH_EVERY_SECS` the leader renews the
 chunks, manifests and Action Cache entries of the kept generations (and the
-`latest` alias) older than `RBE_CAS_S3_REFRESH_AFTER_SECS`, with the same
+`latest` alias) older than `FERRIS_CAS_S3_REFRESH_AFTER_SECS`, with the same
 server-side copies as the CAS refresh. A blob S3 already lost is written
 back from the leader's disk when it still holds it; when nobody does and
 the blob belongs to a served image, the leader stops serving that image:
@@ -416,11 +416,11 @@ warms from scratch instead of from a base it cannot pull either
 ## Node prefetch: `ferris-runner prefetch`
 
 The leader keeps on every CI node the central images the CI jobs take
-(`RBE_PREFETCH_JOB_TEMPLATE`, `crates/server/src/server/prefetch.rs`): every
-`RBE_PREFETCH_INTERVAL_SECS` it works out which image serves each job of
-`RBE_PREFETCH_JOBS`, with the function `GET /api/warm-images` answers with,
+(`FERRIS_PREFETCH_JOB_TEMPLATE`, `crates/server/src/server/prefetch.rs`): every
+`FERRIS_PREFETCH_INTERVAL_SECS` it works out which image serves each job of
+`FERRIS_PREFETCH_JOBS`, with the function `GET /api/warm-images` answers with,
 and pins a Job from the template (`.k8s/ferrisrbe/rbe-prefetch-job.yaml`) to
-each node of `RBE_PREFETCH_NODE_SELECTOR` whose `ferrisrbe.dev/prefetched`
+each node of `FERRIS_PREFETCH_NODE_SELECTOR` whose `ferrisrbe.dev/prefetched`
 annotation names another set of images.
 
 ```text
@@ -436,13 +436,13 @@ pod has mounted.
 
 - New nodes carry the `ferris-generation` taint, so job pods land only on
   nodes that start them warm. The leader lifts it once a prefetch succeeds on
-  the node, or `RBE_PREFETCH_TAINT_GRACE_SECS` after the node joined, after
+  the node, or `FERRIS_PREFETCH_TAINT_GRACE_SECS` after the node joined, after
   which its job pods pull the images themselves.
 - A new node's first prefetch takes one image, so the first jobs do not wait
   for the others: that of the job most `Pending` pods without a node that may
   run there are of, read from the `job.runner.gitlab.com/name` annotation
   GitLab Runner leaves on them or a sandbox run's `ferrisrbe.dev/job`, or the
-  first of `RBE_PREFETCH_JOBS` with an image when none says. It opens the
+  first of `FERRIS_PREFETCH_JOBS` with an image when none says. It opens the
   node, and the next takes the rest; a pod of another job pulls its own image
   meanwhile. Listing the pods only chooses what comes first: when it fails the
   usual order is kept.
@@ -511,11 +511,11 @@ Every warm-up adds to `ferris_job_warmups_total` and
 
 | Variable                              | Used by                        | Default                                                                                   | Meaning                                                                        |
 | ------------------------------------- | ------------------------------ | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `RBE_ENDPOINT`                        | `image`, `produce`, `job-warm` | required                                                                                  | gRPC endpoint                                                                  |
-| `RBE_TOKEN`, `RBE_TOKEN_ENV`          | `image`, `produce`, `job-warm` |                                                                                           | bearer token, or the name of the variable holding it (`RBE_CI_TOKEN` on CI)    |
-| `RBE_INSTANCE`                        | `image`, `produce`, `job-warm` | empty                                                                                     | REAPI instance name                                                            |
-| `RBE_API_URL`                         | `image pull`                   |                                                                                           | HTTP API; chunks then come straight from S3 (`job-warm` uses `FERRIS_API_URL`) |
-| `RBE_CI_TOKEN`                        | `produce`, `job-warm`          |                                                                                           | bearer token of `/api/warm-leases` and `/api/warm-images`                      |
+| `FERRIS_ENDPOINT`                     | `image`, `produce`, `job-warm` | required                                                                                  | gRPC endpoint                                                                  |
+| `FERRIS_TOKEN`, `FERRIS_TOKEN_ENV`    | `image`, `produce`, `job-warm` |                                                                                           | bearer token, or the name of the variable holding it (`FERRIS_CI_TOKEN` on CI) |
+| `FERRIS_INSTANCE`                     | `image`, `produce`, `job-warm` | empty                                                                                     | REAPI instance name                                                            |
+| `FERRIS_API_URL`                      | `image pull`                   |                                                                                           | HTTP API; chunks then come straight from S3 (`job-warm` uses `FERRIS_API_URL`) |
+| `FERRIS_CI_TOKEN`                     | `produce`, `job-warm`          |                                                                                           | bearer token of `/api/warm-leases` and `/api/warm-images`                      |
 | `FERRIS_API_URL`                      | producers, `job-warm`          | required by `produce`                                                                     | FerrisRBE HTTP API for leases and images                                       |
 | `FERRIS_ORIGINS`                      | `produce`                      | required                                                                                  | repositories the producer may clone                                            |
 | `POD_NAME`                            | `produce`                      | required                                                                                  | producer identity; the ordinal comes from the pod name                         |
@@ -533,7 +533,7 @@ Every warm-up adds to `ferris_job_warmups_total` and
 | `FERRIS_IDLE_GC_SECONDS`              | producers                      | 30 s                                                                                      | wait before a dump                                                             |
 | `FERRIS_POOL_SIZE`                    | producers                      | `200G`                                                                                    | size of the thin pool's data file                                              |
 | `FERRIS_BES_BACKEND`                  | `produce`                      |                                                                                           | BES the replays report to                                                      |
-| `FERRIS_CREDENTIAL_HELPER`            | `produce`                      | `/etc/rbe/rbe_credential_helper` if present, else `snapshot get` with `RBE_CI_TOKEN`      | credential helper the replays pass to Bazel; a named one must exist            |
+| `FERRIS_CREDENTIAL_HELPER`            | `produce`                      | `/etc/rbe/rbe_credential_helper` if present, else `snapshot get` with `FERRIS_CI_TOKEN`   | credential helper the replays pass to Bazel; a named one must exist            |
 | `FERRIS_CLONE_SUFFIX`                 | `produce`                      | empty                                                                                     | appended to the profile's repository to clone it (`.git` in Cosmos)            |
 | `FERRIS_GIT_USER`, `FERRIS_GIT_TOKEN` | producers                      |                                                                                           | git credentials for the fetches                                                |
 | `CRIU`                                | `checkpoint`, `resume`         | `criu`                                                                                    | CRIU binary                                                                    |

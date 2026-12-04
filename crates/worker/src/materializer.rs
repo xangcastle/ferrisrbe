@@ -47,15 +47,15 @@ use rbe_storage::cas::backends::DiskBackend;
 use rbe_storage::cas::{CasBackend, CasError, CasResult};
 
 /// Overrides [`MaterializerConfig::streaming_threshold`], in bytes.
-pub const ENV_STREAMING_THRESHOLD: &str = "RBE_STREAMING_THRESHOLD";
+pub const ENV_STREAMING_THRESHOLD: &str = "FERRIS_STREAMING_THRESHOLD";
 /// Overrides [`MaterializerConfig::download_timeout`], in seconds.
-pub const ENV_DOWNLOAD_TIMEOUT_SECS: &str = "RBE_DOWNLOAD_TIMEOUT_SECS";
+pub const ENV_DOWNLOAD_TIMEOUT_SECS: &str = "FERRIS_DOWNLOAD_TIMEOUT_SECS";
 /// Overrides [`MaterializerConfig::max_concurrent_downloads`].
-pub const ENV_MAX_CONCURRENT_DOWNLOADS: &str = "RBE_MAX_CONCURRENT_DOWNLOADS";
+pub const ENV_MAX_CONCURRENT_DOWNLOADS: &str = "FERRIS_MAX_CONCURRENT_DOWNLOADS";
 /// Overrides [`MaterializerConfig::download_chunk_size`], in bytes.
-pub const ENV_DOWNLOAD_CHUNK_SIZE: &str = "RBE_DOWNLOAD_CHUNK_SIZE";
+pub const ENV_DOWNLOAD_CHUNK_SIZE: &str = "FERRIS_DOWNLOAD_CHUNK_SIZE";
 /// Overrides [`MaterializerConfig::batch_blob_max_bytes`]; `0` turns batching off.
-pub const ENV_BATCH_BLOB_MAX_BYTES: &str = "RBE_BATCH_BLOB_MAX_BYTES";
+pub const ENV_BATCH_BLOB_MAX_BYTES: &str = "FERRIS_BATCH_BLOB_MAX_BYTES";
 
 /// A streamed download that yields no chunk for this long is abandoned.
 const CHUNK_READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -71,7 +71,7 @@ const FILE_CONCURRENCY: usize = 16;
 
 /// A flag that is on unless set to `false` or `0`.
 fn env_flag_enabled(key: &str) -> bool {
-    std::env::var(key)
+    rbe_core::env::var(key)
         .map(|s| s != "false" && s != "0")
         .unwrap_or(true)
 }
@@ -82,10 +82,10 @@ pub struct MaterializerConfig {
     /// Upper bound on blobs downloaded at once. Default 10.
     pub max_concurrent_downloads: usize,
     /// Hard-link cached blobs into the execroot instead of copying them.
-    /// Default on; `RBE_USE_HARDLINKS=false` disables it.
+    /// Default on; `FERRIS_USE_HARDLINKS=false` disables it.
     pub use_hardlinks: bool,
     /// Verify every reused file against its digest. Default on;
-    /// `RBE_VALIDATE_DIGESTS=false` disables it. Downloaded blobs and
+    /// `FERRIS_VALIDATE_DIGESTS=false` disables it. Downloaded blobs and
     /// directories are always verified: the blob cache refuses a mismatch.
     pub validate_digests: bool,
     /// Read buffer when hashing existing files, in bytes. Default 64 KiB.
@@ -112,8 +112,8 @@ impl MaterializerConfig {
     pub fn from_env() -> Self {
         Self {
             max_concurrent_downloads: parsed_or(ENV_MAX_CONCURRENT_DOWNLOADS, 10),
-            use_hardlinks: env_flag_enabled("RBE_USE_HARDLINKS"),
-            validate_digests: env_flag_enabled("RBE_VALIDATE_DIGESTS"),
+            use_hardlinks: env_flag_enabled("FERRIS_USE_HARDLINKS"),
+            validate_digests: env_flag_enabled("FERRIS_VALIDATE_DIGESTS"),
             download_chunk_size: parsed_or(ENV_DOWNLOAD_CHUNK_SIZE, 64 * 1024),
             download_timeout: Duration::from_secs(parsed_or(ENV_DOWNLOAD_TIMEOUT_SECS, 300)),
             streaming_threshold: parsed_or(ENV_STREAMING_THRESHOLD, 4 * 1024 * 1024),

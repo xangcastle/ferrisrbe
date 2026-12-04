@@ -33,7 +33,7 @@ comment on the patch revision, signed with the node's identity.
 | `MATTERMOST_API_BASE`, `MATTERMOST_BOT_TOKEN`, `MATTERMOST_CI_CHANNEL_ID` | The bot and the CI channel; without all three there are no posts                |
 | `FERRIS_CI_MAX_RUNS`                                                     | How many runs it keeps at once (2); a full quota (`429`) waits                   |
 
-FerrisRBE's sandbox quota (`RBE_SANDBOX_MAX`) is shared with its other users:
+FerrisRBE's sandbox quota (`FERRIS_SANDBOX_MAX`) is shared with its other users:
 when it is full, ferris-ci asks again with backoff until the queue timeout
 instead of failing the revision. Runs over `FERRIS_CI_MAX_RUNS` wait in
 ferris-ci itself, without a limit.

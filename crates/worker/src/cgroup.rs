@@ -40,7 +40,7 @@ const MOUNT_POINT: &str = "/tmp";
 #[cfg(target_os = "linux")]
 const CONTROLLERS: [&str; 2] = ["memory", "cpu"];
 
-/// `RBE_WORKER_CGROUPS`.
+/// `FERRIS_WORKER_CGROUPS`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     /// Actions run in the worker's cgroup.
@@ -53,14 +53,14 @@ pub enum Mode {
 }
 
 impl Mode {
-    /// The mode an `RBE_WORKER_CGROUPS` value names; unset is [`Mode::Off`].
+    /// The mode an `FERRIS_WORKER_CGROUPS` value names; unset is [`Mode::Off`].
     pub fn parse(value: Option<&str>) -> Result<Self, String> {
         match value {
             None | Some("off") => Ok(Self::Off),
             Some("auto") => Ok(Self::Auto),
             Some("required") => Ok(Self::Required),
             Some(other) => Err(format!(
-                "RBE_WORKER_CGROUPS must be off, auto or required, not {other:?}"
+                "FERRIS_WORKER_CGROUPS must be off, auto or required, not {other:?}"
             )),
         }
     }

@@ -45,23 +45,23 @@ spec:
           env:
             - name: RUST_LOG
               value: {{ .logLevel | quote }}
-            - name: RBE_EDITION
+            - name: FERRIS_EDITION
               value: {{ $.Values.edition | quote }}
-            - name: RBE_PORT
+            - name: FERRIS_PORT
               value: "9094"
-            - name: RBE_HTTP_PORT
+            - name: FERRIS_HTTP_PORT
               value: "8080"
-            - name: RBE_CACHE_DIR
+            - name: FERRIS_CACHE_DIR
               value: /data
-            - name: RBE_BES_DATA_DIR
+            - name: FERRIS_BES_DATA_DIR
               value: /data/bes
-            - name: RBE_CACHE_MAX_SIZE_GB
+            - name: FERRIS_CACHE_MAX_SIZE_GB
               value: {{ .cacheMaxSizeGB | quote }}
-            - name: RBE_LEADER_LEASE
+            - name: FERRIS_LEADER_LEASE
               value: {{ $fullname }}
-            - name: RBE_LEADER_POD_SELECTOR
+            - name: FERRIS_LEADER_POD_SELECTOR
               value: {{ printf "app.kubernetes.io/instance=%s,app.kubernetes.io/component=server" $.Release.Name | quote }}
-            - name: CAS_ENDPOINT
+            - name: FERRIS_CAS_ENDPOINT
               value: {{ printf "%s-data:9094" $fullname | quote }}
             - name: POD_NAME
               valueFrom:
@@ -73,10 +73,10 @@ spec:
                   fieldPath: metadata.namespace
             {{- with $.Values.s3 }}
             {{- if .bucket }}
-            - name: RBE_CAS_S3_BUCKET
+            - name: FERRIS_CAS_S3_BUCKET
               value: {{ .bucket | quote }}
             {{- with .prefix }}
-            - name: RBE_CAS_S3_PREFIX
+            - name: FERRIS_CAS_S3_PREFIX
               value: {{ . | quote }}
             {{- end }}
             {{- with .region }}
@@ -94,22 +94,22 @@ spec:
             {{- end }}
             {{- end }}
             {{- with $.Values.auth }}
-            - name: RBE_AUTH_ENABLED
+            - name: FERRIS_AUTH_ENABLED
               value: {{ .enabled | quote }}
-            - name: RBE_GRPC_AUTH_ENABLED
+            - name: FERRIS_GRPC_AUTH_ENABLED
               value: {{ .enabled | quote }}
             {{- if .enabled }}
-            - name: RBE_AUTH_STATIC_TOKENS
+            - name: FERRIS_AUTH_STATIC_TOKENS
               valueFrom:
                 secretKeyRef:
                   name: {{ include "ferrisrbe.tokensSecret" $ }}
                   key: client
-            - name: RBE_AUTH_WORKER_TOKENS
+            - name: FERRIS_AUTH_WORKER_TOKENS
               valueFrom:
                 secretKeyRef:
                   name: {{ include "ferrisrbe.tokensSecret" $ }}
                   key: worker
-            - name: RBE_AUTH_READONLY_TOKENS
+            - name: FERRIS_AUTH_READONLY_TOKENS
               valueFrom:
                 secretKeyRef:
                   name: {{ include "ferrisrbe.tokensSecret" $ }}
@@ -117,43 +117,43 @@ spec:
                   optional: true
             {{- end }}
             {{- with .oidc.issuer }}
-            - name: RBE_OIDC_ISSUER
+            - name: FERRIS_OIDC_ISSUER
               value: {{ . | quote }}
             {{- end }}
             {{- with .oidc.uiClient }}
-            - name: RBE_OIDC_UI_CLIENT
+            - name: FERRIS_OIDC_UI_CLIENT
               value: {{ . | quote }}
             {{- end }}
             {{- end }}
             {{- with $.Values.worker.autoscale }}
             {{- if and .enabled $.Values.worker.enabled }}
-            - name: RBE_AUTOSCALE_DEPLOYMENT
+            - name: FERRIS_AUTOSCALE_DEPLOYMENT
               value: {{ printf "%s-worker" $fullname }}
-            - name: RBE_AUTOSCALE_MIN_WORKERS
+            - name: FERRIS_AUTOSCALE_MIN_WORKERS
               value: {{ .minWorkers | quote }}
-            - name: RBE_AUTOSCALE_MAX_WORKERS
+            - name: FERRIS_AUTOSCALE_MAX_WORKERS
               value: {{ .maxWorkers | quote }}
-            - name: RBE_AUTOSCALE_SLOTS_PER_WORKER
+            - name: FERRIS_AUTOSCALE_SLOTS_PER_WORKER
               value: {{ default $.Values.worker.maxConcurrent .slotsPerWorker | quote }}
-            - name: RBE_AUTOSCALE_SCALE_DOWN_SECS
+            - name: FERRIS_AUTOSCALE_SCALE_DOWN_SECS
               value: {{ .scaleDownSecs | quote }}
             {{- if not (kindIs "invalid" .baseWorkers) }}
-            - name: RBE_AUTOSCALE_BASE_WORKERS
+            - name: FERRIS_AUTOSCALE_BASE_WORKERS
               value: {{ .baseWorkers | quote }}
             {{- end }}
             {{- if not (kindIs "invalid" .burstScaleDownSecs) }}
-            - name: RBE_AUTOSCALE_BURST_SCALE_DOWN_SECS
+            - name: FERRIS_AUTOSCALE_BURST_SCALE_DOWN_SECS
               value: {{ .burstScaleDownSecs | quote }}
             {{- end }}
             {{- with .eks }}
             {{- if .nodegroup }}
-            - name: RBE_AUTOSCALE_NODEGROUP
+            - name: FERRIS_AUTOSCALE_NODEGROUP
               value: {{ .nodegroup | quote }}
-            - name: RBE_AUTOSCALE_EKS_CLUSTER
+            - name: FERRIS_AUTOSCALE_EKS_CLUSTER
               value: {{ required "worker.autoscale.eks.cluster names the EKS cluster of the node group" .cluster | quote }}
-            - name: RBE_AUTOSCALE_WORKERS_PER_NODE
+            - name: FERRIS_AUTOSCALE_WORKERS_PER_NODE
               value: {{ .workersPerNode | quote }}
-            - name: RBE_AUTOSCALE_POD_SELECTOR
+            - name: FERRIS_AUTOSCALE_POD_SELECTOR
               value: {{ printf "app.kubernetes.io/instance=%s,app.kubernetes.io/component=worker" $.Release.Name | quote }}
             {{- end }}
             {{- end }}
@@ -161,58 +161,58 @@ spec:
             {{- end }}
             {{- with $.Values.snapshots }}
             {{- if .enabled }}
-            - name: RBE_SNAPSHOT_JOB_TEMPLATE
+            - name: FERRIS_SNAPSHOT_JOB_TEMPLATE
               value: /etc/ferrisrbe/jobs/snapshot-job.json
-            - name: RBE_SNAPSHOT_ORIGINS
+            - name: FERRIS_SNAPSHOT_ORIGINS
               value: {{ required "snapshots.origins names the repositories to warm, as their builds' REPO_URL" (join " " .origins) | quote }}
-            - name: RBE_SNAPSHOT_BRANCH
+            - name: FERRIS_SNAPSHOT_BRANCH
               value: {{ .branch | quote }}
-            - name: RBE_SNAPSHOT_MAX_JOBS
+            - name: FERRIS_SNAPSHOT_MAX_JOBS
               value: {{ .maxJobs | quote }}
-            - name: RBE_SNAPSHOT_MIN_BUILDS
+            - name: FERRIS_SNAPSHOT_MIN_BUILDS
               value: {{ .minBuilds | quote }}
-            - name: RBE_SNAPSHOT_MIN_AGE_SECS
+            - name: FERRIS_SNAPSHOT_MIN_AGE_SECS
               value: {{ .minAgeSecs | quote }}
             {{- with $.Values.runner.cacheDir }}
-            - name: RBE_SNAPSHOT_CACHE
+            - name: FERRIS_SNAPSHOT_CACHE
               value: {{ . | quote }}
             {{- end }}
             {{- end }}
             {{- end }}
             {{- with $.Values.prefetch }}
             {{- if .enabled }}
-            - name: RBE_PREFETCH_JOB_TEMPLATE
+            - name: FERRIS_PREFETCH_JOB_TEMPLATE
               value: /etc/ferrisrbe/jobs/prefetch-job.json
-            - name: RBE_PREFETCH_JOBS
+            - name: FERRIS_PREFETCH_JOBS
               value: {{ required "prefetch.jobs names the CI jobs whose images go to every node" (join " " .jobs) | quote }}
-            - name: RBE_PREFETCH_NODE_SELECTOR
+            - name: FERRIS_PREFETCH_NODE_SELECTOR
               value: {{ required "prefetch.nodeSelector picks the CI nodes, as key=value" .nodeSelector | quote }}
             {{- with .taint }}
-            - name: RBE_PREFETCH_TAINT
+            - name: FERRIS_PREFETCH_TAINT
               value: {{ . | quote }}
             {{- end }}
             {{- with .repo }}
-            - name: RBE_PREFETCH_REPO
+            - name: FERRIS_PREFETCH_REPO
               value: {{ . | quote }}
             {{- end }}
             {{- end }}
             {{- end }}
             {{- with $.Values.sandboxes }}
             {{- if .enabled }}
-            - name: RBE_SANDBOX_POD_TEMPLATE
+            - name: FERRIS_SANDBOX_POD_TEMPLATE
               value: /etc/ferrisrbe/jobs/sandbox-pod.json
-            - name: RBE_SANDBOX_MAX
+            - name: FERRIS_SANDBOX_MAX
               value: {{ .max | quote }}
             {{- with .role }}
-            - name: RBE_SANDBOX_ROLE
+            - name: FERRIS_SANDBOX_ROLE
               value: {{ . | quote }}
             {{- end }}
             {{- with .defaultTtlSecs }}
-            - name: RBE_SANDBOX_DEFAULT_TTL_SECS
+            - name: FERRIS_SANDBOX_DEFAULT_TTL_SECS
               value: {{ . | quote }}
             {{- end }}
             {{- with .maxTtlSecs }}
-            - name: RBE_SANDBOX_MAX_TTL_SECS
+            - name: FERRIS_SANDBOX_MAX_TTL_SECS
               value: {{ . | quote }}
             {{- end }}
             {{- end }}

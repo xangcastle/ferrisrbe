@@ -9,10 +9,10 @@ services:
       - ferrisrbe-server-data:/data
     environment:
       RUST_LOG: info
-      RBE_CACHE_DIR: /data
-      RBE_BES_DATA_DIR: /data/bes
-      RBE_CACHE_MAX_SIZE_GB: "100"
-      RBE_CACHE_AC_MAX_SIZE_GB: "10"
+      FERRIS_CACHE_DIR: /data
+      FERRIS_BES_DATA_DIR: /data/bes
+      FERRIS_CACHE_MAX_SIZE_GB: "100"
+      FERRIS_CACHE_AC_MAX_SIZE_GB: "10"
     restart: unless-stopped
 
   worker:
@@ -22,11 +22,11 @@ services:
       - ferrisrbe-worker-data:/workspace
     environment:
       RUST_LOG: info
-      WORKER_ID: compose
-      SERVER_ENDPOINT: http://server:9094
-      CAS_ENDPOINT: http://server:9094
-      MAX_CONCURRENT: "8"
-      WORKDIR: /workspace
+      FERRIS_WORKER_ID: compose
+      FERRIS_SERVER_ENDPOINT: http://server:9094
+      FERRIS_CAS_ENDPOINT: http://server:9094
+      FERRIS_MAX_CONCURRENT: "8"
+      FERRIS_WORKDIR: /workspace
     restart: unless-stopped
     depends_on:
       - server

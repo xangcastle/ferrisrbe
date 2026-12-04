@@ -32,10 +32,10 @@ memory=()
 mkdir -p "$state/server" "$state/bin"
 # podman mounts real files only; the runfiles entry is a symlink into the output base.
 cp -f "$worker_bin" "$state/bin/worker"
-sandbox=(-e RBE_WORKER_SANDBOX=off)
+sandbox=(-e FERRIS_WORKER_SANDBOX=off)
 if [[ -n "$bwrap_bin" ]]; then
   cp -f "$bwrap_bin" "$state/bin/bwrap"
-  sandbox=(-v "$state/bin/bwrap:/usr/local/bin/bwrap:ro,z" -e RBE_WORKER_SANDBOX="${FERRIS_LOCAL_SANDBOX:-bwrap}")
+  sandbox=(-v "$state/bin/bwrap:/usr/local/bin/bwrap:ro,z" -e FERRIS_WORKER_SANDBOX="${FERRIS_LOCAL_SANDBOX:-bwrap}")
 fi
 
 stop() {
@@ -45,8 +45,8 @@ stop() {
 trap stop EXIT
 
 env RUST_LOG="${RUST_LOG:-info,rbe_server::server::byte_stream=warn}" \
-  RBE_BIND_ADDRESS=0.0.0.0 RBE_PORT="$grpc_port" RBE_HTTP_PORT="$http_port" \
-  RBE_CACHE_DIR="$state/server" RBE_BES_DATA_DIR="$state/server/bes" \
+  FERRIS_BIND_ADDRESS=0.0.0.0 FERRIS_PORT="$grpc_port" FERRIS_HTTP_PORT="$http_port" \
+  FERRIS_CACHE_DIR="$state/server" FERRIS_BES_DATA_DIR="$state/server/bes" \
   "$server_bin" >"$state/server.log" 2>&1 &
 server_pid=$!
 
@@ -65,12 +65,12 @@ podman volume create "$volume" >/dev/null
 echo "worker: $slots slots in podman ($container); build with --config=rbe-local from the monorepo root"
 podman run --name "$container" --rm ${network[@]+"${network[@]}"} "${security[@]}" ${memory[@]+"${memory[@]}"} \
   -v "$state/bin:/app:ro,z" -v "$volume:/workspace" "${sandbox[@]}" \
-  -e RUST_LOG="${RUST_LOG:-info}" -e WORKER_ID=local \
-  -e SERVER_ENDPOINT="http://$server_host:$grpc_port" \
-  -e CAS_ENDPOINT="http://$server_host:$grpc_port" \
-  -e MAX_CONCURRENT="$slots" -e RBE_MAX_CONCURRENT_DOWNLOADS=32 \
-  -e WORKDIR=/workspace -e WORKER_LABELS="${FERRIS_LOCAL_WORKER_LABELS:-os=linux,arch=arm64}" \
-  -e RBE_WORKER_CACHE_MAX_GB="${FERRIS_LOCAL_CACHE_GB:-40}" \
-  -e RBE_WORKER_NETWORK="${FERRIS_LOCAL_NETWORK:-on}" \
-  -e RBE_WORKER_CGROUPS="${FERRIS_LOCAL_CGROUPS:-auto}" \
+  -e RUST_LOG="${RUST_LOG:-info}" -e FERRIS_WORKER_ID=local \
+  -e FERRIS_SERVER_ENDPOINT="http://$server_host:$grpc_port" \
+  -e FERRIS_CAS_ENDPOINT="http://$server_host:$grpc_port" \
+  -e FERRIS_MAX_CONCURRENT="$slots" -e FERRIS_MAX_CONCURRENT_DOWNLOADS=32 \
+  -e FERRIS_WORKDIR=/workspace -e FERRIS_WORKER_LABELS="${FERRIS_LOCAL_WORKER_LABELS:-os=linux,arch=arm64}" \
+  -e FERRIS_WORKER_CACHE_MAX_GB="${FERRIS_LOCAL_CACHE_GB:-40}" \
+  -e FERRIS_WORKER_NETWORK="${FERRIS_LOCAL_NETWORK:-on}" \
+  -e FERRIS_WORKER_CGROUPS="${FERRIS_LOCAL_CGROUPS:-auto}" \
   "${FERRIS_LOCAL_WORKER_IMAGE:-docker.io/library/debian:bookworm-slim}" /app/worker

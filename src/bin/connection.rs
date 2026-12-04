@@ -1,4 +1,4 @@
-//! The worker's connection to the scheduler: its `RBE_*` configuration, whether
+//! The worker's connection to the scheduler: its `FERRIS_*` configuration, whether
 //! it can take work, and the delay between reconnection attempts.
 
 use std::fmt::Display;
@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 use tracing::{error, info, warn};
 
-/// Tunables of the worker connection, each from its `RBE_*` variable.
+/// Tunables of the worker connection, each from its `FERRIS_*` variable.
 #[derive(Debug, Clone)]
 pub struct ConnectionConfig {
     /// Period of the heartbeats sent to the scheduler, in seconds.
@@ -47,28 +47,28 @@ impl ConnectionConfig {
         let d = Self::default();
         let config = Self {
             keepalive_interval_secs: parse_env(
-                "RBE_KEEPALIVE_INTERVAL_SECS",
+                "FERRIS_KEEPALIVE_INTERVAL_SECS",
                 d.keepalive_interval_secs,
             ),
-            tcp_keepalive_secs: parse_env("RBE_TCP_KEEPALIVE_SECS", d.tcp_keepalive_secs),
+            tcp_keepalive_secs: parse_env("FERRIS_TCP_KEEPALIVE_SECS", d.tcp_keepalive_secs),
             connection_timeout_secs: parse_env(
-                "RBE_CONNECTION_TIMEOUT_SECS",
+                "FERRIS_CONNECTION_TIMEOUT_SECS",
                 d.connection_timeout_secs,
             ),
             max_reconnect_attempts: parse_env(
-                "RBE_MAX_RECONNECT_ATTEMPTS",
+                "FERRIS_MAX_RECONNECT_ATTEMPTS",
                 d.max_reconnect_attempts,
             ),
             reconnect_base_delay_ms: parse_env(
-                "RBE_RECONNECT_BASE_DELAY_MS",
+                "FERRIS_RECONNECT_BASE_DELAY_MS",
                 d.reconnect_base_delay_ms,
             ),
             reconnect_max_delay_ms: parse_env(
-                "RBE_RECONNECT_MAX_DELAY_MS",
+                "FERRIS_RECONNECT_MAX_DELAY_MS",
                 d.reconnect_max_delay_ms,
             ),
             reconnect_jitter_factor: parse_env(
-                "RBE_RECONNECT_JITTER_FACTOR",
+                "FERRIS_RECONNECT_JITTER_FACTOR",
                 d.reconnect_jitter_factor,
             ),
         };
@@ -83,7 +83,7 @@ impl ConnectionConfig {
 }
 
 fn parse_env<T: FromStr + Display>(var: &str, default: T) -> T {
-    match std::env::var(var) {
+    match rbe_core::env::var(var) {
         Ok(val) => val.parse::<T>().unwrap_or_else(|_| {
             warn!(
                 "Invalid value for {}: '{}', using default {}",
@@ -121,7 +121,7 @@ impl Connection {
         self.connected.load(Ordering::Acquire)
     }
 
-    /// The heartbeat period: `RBE_KEEPALIVE_INTERVAL_SECS`.
+    /// The heartbeat period: `FERRIS_KEEPALIVE_INTERVAL_SECS`.
     pub fn keepalive_interval(&self) -> Duration {
         Duration::from_secs(self.config.keepalive_interval_secs)
     }

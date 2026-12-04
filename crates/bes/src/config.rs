@@ -38,20 +38,20 @@ pub struct BesConfig {
 }
 
 impl BesConfig {
-    /// Reads `RBE_BES_DATA_DIR` (default `/data/bes`),
-    /// `RBE_BES_MAX_RETENTION_DAYS`, `RBE_BES_MAX_SIZE_GB` (fractions
-    /// allowed) and `RBE_BES_RETENTION_INTERVAL_SECS` (default 6 h); a
+    /// Reads `FERRIS_BES_DATA_DIR` (default `/data/bes`),
+    /// `FERRIS_BES_MAX_RETENTION_DAYS`, `FERRIS_BES_MAX_SIZE_GB` (fractions
+    /// allowed) and `FERRIS_BES_RETENTION_INTERVAL_SECS` (default 6 h); a
     /// missing, unparsable or zero limit disables it.
     pub fn from_env() -> Self {
-        let data_dir = std::env::var("RBE_BES_DATA_DIR")
+        let data_dir = rbe_core::env::var("FERRIS_BES_DATA_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|_| PathBuf::from("/data/bes"));
         let max_retention_days =
-            rbe_core::env::parsed("RBE_BES_MAX_RETENTION_DAYS").filter(|days| *days > 0);
-        let max_size_bytes = rbe_core::env::parsed::<f64>("RBE_BES_MAX_SIZE_GB")
+            rbe_core::env::parsed("FERRIS_BES_MAX_RETENTION_DAYS").filter(|days| *days > 0);
+        let max_size_bytes = rbe_core::env::parsed::<f64>("FERRIS_BES_MAX_SIZE_GB")
             .filter(|gb| *gb > 0.0)
             .map(|gb| (gb * 1e9) as u64);
-        let retention_interval = rbe_core::env::parsed("RBE_BES_RETENTION_INTERVAL_SECS")
+        let retention_interval = rbe_core::env::parsed("FERRIS_BES_RETENTION_INTERVAL_SECS")
             .filter(|secs| *secs > 0)
             .map_or(DEFAULT_RETENTION_INTERVAL, Duration::from_secs);
         Self {

@@ -41,31 +41,31 @@ and that depends on the cluster's controller.
 
 ## Values
 
-| Value                                     | Default                       | Meaning |
-| ----------------------------------------- | ----------------------------- | ------- |
-| `edition`                                 | `pro`                         | `community` leaves warm images (`snapshots`, `prefetch`) off even when enabled, and the leader says so in its log |
-| `server.image.repository` / `tag`         | `docker.io/xangcastle/ferris-server` / `latest` | |
-| `server.replicas`                         | `2`                           | One leads; the rest serve the CAS and take over |
-| `server.cacheMaxSizeGB`                   | `40`                          | Disk cache per replica; keep it under `persistence.size` |
-| `server.persistence.size` / `storageClass`| `50Gi` / the cluster's default | |
-| `server.service.type`                     | `ClusterIP`                   | `grpcNodePort` and `httpNodePort` with `NodePort` |
-| `server.env`                              | `{}`                          | More variables as a map, e.g. `RBE_BES_MAX_RETENTION_DAYS: 7` |
-| `server.extraEnv` / `envFrom`             | `[]`                          | Kubernetes `env` entries and `envFrom` sources |
-| `server.resources`, `nodeSelector`, `tolerations`, `affinity`, `imagePullSecrets` | empty | |
-| `worker.enabled`                          | `true`                        | |
-| `worker.replicas`                         | `1`                           | Ignored with `worker.autoscale.enabled` |
-| `worker.maxConcurrent`                    | `4`                           | Actions at once per worker |
-| `worker.platform`                         | `os=linux,arch=arm64`         | Labels matched against an action's platform |
-| `worker.network`                          | `off`                         | Actions get no network unless their platform says `Network=on` |
-| `worker.workspace.sizeLimit`              | none                          | Of the emptyDir where actions run |
-| `worker.env`, `extraEnv`, `resources`, `nodeSelector`, `tolerations`, `affinity`, `imagePullSecrets` | empty | |
-| `s3.bucket`                               | none                          | Without it the CAS lives on the replicas' disks only |
-| `s3.prefix`, `s3.region`, `s3.endpoint`   | none                          | `endpoint` for S3-compatible stores |
-| `s3.allowHttp` / `virtualHostedStyle`     | `false` / `true`              | `true` / `false` for most self-hosted stores |
-| `s3.existingSecret`                       | none                          | A Secret with `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`; without it, the pod's identity (IRSA, Pod Identity) |
-| `auth.enabled`                            | `true`                        | Bearer tokens on gRPC and the API |
-| `auth.existingSecret`                     | none                          | A Secret with keys `client`, `worker` and optionally `readonly`, each a comma-separated token list |
-| `auth.oidc.issuer` / `uiClient`           | none                          | Sign-in with an OpenID Connect issuer: [oidc.md](../docs/oidc.md) |
+| Value                                                                                                | Default                                         | Meaning                                                                                                            |
+| ---------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `edition`                                                                                            | `pro`                                           | `community` leaves warm images (`snapshots`, `prefetch`) off even when enabled, and the leader says so in its log  |
+| `server.image.repository` / `tag`                                                                    | `docker.io/xangcastle/ferris-server` / `latest` |                                                                                                                    |
+| `server.replicas`                                                                                    | `2`                                             | One leads; the rest serve the CAS and take over                                                                    |
+| `server.cacheMaxSizeGB`                                                                              | `40`                                            | Disk cache per replica; keep it under `persistence.size`                                                           |
+| `server.persistence.size` / `storageClass`                                                           | `50Gi` / the cluster's default                  |                                                                                                                    |
+| `server.service.type`                                                                                | `ClusterIP`                                     | `grpcNodePort` and `httpNodePort` with `NodePort`                                                                  |
+| `server.env`                                                                                         | `{}`                                            | More variables as a map, e.g. `FERRIS_BES_MAX_RETENTION_DAYS: 7`                                                   |
+| `server.extraEnv` / `envFrom`                                                                        | `[]`                                            | Kubernetes `env` entries and `envFrom` sources                                                                     |
+| `server.resources`, `nodeSelector`, `tolerations`, `affinity`, `imagePullSecrets`                    | empty                                           |                                                                                                                    |
+| `worker.enabled`                                                                                     | `true`                                          |                                                                                                                    |
+| `worker.replicas`                                                                                    | `1`                                             | Ignored with `worker.autoscale.enabled`                                                                            |
+| `worker.maxConcurrent`                                                                               | `4`                                             | Actions at once per worker                                                                                         |
+| `worker.platform`                                                                                    | `os=linux,arch=arm64`                           | Labels matched against an action's platform                                                                        |
+| `worker.network`                                                                                     | `off`                                           | Actions get no network unless their platform says `Network=on`                                                     |
+| `worker.workspace.sizeLimit`                                                                         | none                                            | Of the emptyDir where actions run                                                                                  |
+| `worker.env`, `extraEnv`, `resources`, `nodeSelector`, `tolerations`, `affinity`, `imagePullSecrets` | empty                                           |                                                                                                                    |
+| `s3.bucket`                                                                                          | none                                            | Without it the CAS lives on the replicas' disks only                                                               |
+| `s3.prefix`, `s3.region`, `s3.endpoint`                                                              | none                                            | `endpoint` for S3-compatible stores                                                                                |
+| `s3.allowHttp` / `virtualHostedStyle`                                                                | `false` / `true`                                | `true` / `false` for most self-hosted stores                                                                       |
+| `s3.existingSecret`                                                                                  | none                                            | A Secret with `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`; without it, the pod's identity (IRSA, Pod Identity) |
+| `auth.enabled`                                                                                       | `true`                                          | Bearer tokens on gRPC and the API                                                                                  |
+| `auth.existingSecret`                                                                                | none                                            | A Secret with keys `client`, `worker` and optionally `readonly`, each a comma-separated token list                 |
+| `auth.oidc.issuer` / `uiClient`                                                                      | none                                            | Sign-in with an OpenID Connect issuer: [oidc.md](../docs/oidc.md)                                                  |
 
 ## Scaling
 
@@ -196,7 +196,7 @@ The bucket has to exist before the server starts.
 ## Privileges
 
 The server and the workers run unprivileged: the worker's container is the
-isolation boundary of the actions it runs, and `RBE_WORKER_SANDBOX: bwrap`
+isolation boundary of the actions it runs, and `FERRIS_WORKER_SANDBOX: bwrap`
 in `worker.env` adds a sandbox per action (the worker refuses to start on a
 node that cannot run it). The pods of `snapshots`, `prefetch` and
 `sandboxes` are privileged and run as root, so their namespace's Pod

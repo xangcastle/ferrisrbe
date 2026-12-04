@@ -410,7 +410,7 @@ impl BazelrcSettings {
     ) -> Result<Self> {
         let var = |name: &str| var(name).filter(|value| !value.trim().is_empty());
         let credentials = if var("FERRIS_JOB_CREDENTIALS").as_deref() == Some("off")
-            || var("RBE_CI_TOKEN").is_none()
+            || var("FERRIS_CI_TOKEN").is_none()
         {
             None
         } else {
@@ -421,7 +421,7 @@ impl BazelrcSettings {
                     .filter(|host| !host.is_empty())
                     .map(String::from)
                     .collect(),
-                None => var("RBE_ENDPOINT")
+                None => var("FERRIS_ENDPOINT")
                     .and_then(|endpoint| endpoint_host(&endpoint))
                     .into_iter()
                     .collect(),
@@ -561,7 +561,7 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
             return Ok(());
         }
     }
-    let var = |name: &str| std::env::var(name).ok();
+    let var = |name: &str| rbe_core::env::var(name).ok();
     let job = Job::detect(var)?;
     match args {
         [] => {
@@ -682,8 +682,8 @@ path = "outside/any/override"
         };
         assert_eq!(
             with(&[
-                ("RBE_CI_TOKEN", "t"),
-                ("RBE_ENDPOINT", "grpcs://rbe.example.com:443")
+                ("FERRIS_CI_TOKEN", "t"),
+                ("FERRIS_ENDPOINT", "grpcs://rbe.example.com:443")
             ]),
             BazelrcSettings {
                 metadata: true,
@@ -695,7 +695,7 @@ path = "outside/any/override"
         );
         assert_eq!(
             with(&[
-                ("RBE_CI_TOKEN", "t"),
+                ("FERRIS_CI_TOKEN", "t"),
                 ("FERRIS_JOB_RBE_HOSTS", "a.example.com, b.example.com"),
                 ("FERRIS_CREDENTIAL_HELPER", "/etc/rbe/helper"),
             ])
@@ -706,12 +706,12 @@ path = "outside/any/override"
             ))
         );
         assert_eq!(
-            with(&[("RBE_ENDPOINT", "grpc://rbe:9094")]).credentials,
+            with(&[("FERRIS_ENDPOINT", "grpc://rbe:9094")]).credentials,
             None
         );
         let cosmos = with(&[
-            ("RBE_CI_TOKEN", "t"),
-            ("RBE_ENDPOINT", "grpc://rbe:9094"),
+            ("FERRIS_CI_TOKEN", "t"),
+            ("FERRIS_ENDPOINT", "grpc://rbe:9094"),
             ("FERRIS_JOB_CREDENTIALS", "off"),
             ("FERRIS_JOB_METADATA", "off"),
         ]);

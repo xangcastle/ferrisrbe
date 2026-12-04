@@ -67,7 +67,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const OPERATION_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Timeout applied to actions that declare none (or a non-positive one),
-/// overridable with `RBE_DEFAULT_ACTION_TIMEOUT_SECS`. Bazel sets
+/// overridable with `FERRIS_DEFAULT_ACTION_TIMEOUT_SECS`. Bazel sets
 /// `Action.timeout` only for tests, so this caps every remote build action;
 /// it stays below `STALE_ACTION_AGE` so the action is killed, not dropped.
 const DEFAULT_ACTION_TIMEOUT: Duration = Duration::from_secs(1800);
@@ -76,7 +76,7 @@ const DEFAULT_ACTION_TIMEOUT: Duration = Duration::from_secs(1800);
 const OPERATION_CHANNEL_DEPTH: usize = 10;
 
 /// Default gRPC message limit in both directions, overridable with
-/// `RBE_MAX_GRPC_MSG_SIZE` (bytes).
+/// `FERRIS_MAX_GRPC_MSG_SIZE` (bytes).
 const DEFAULT_MAX_GRPC_MSG_SIZE: usize = 100 * 1024 * 1024;
 
 const EXECUTE_RESPONSE_TYPE_URL: &str =
@@ -684,7 +684,7 @@ pub struct ExecutionService {
     /// Checks a cache hit's outputs before `Execute` serves it.
     verifier: Arc<ResultVerifier>,
     /// Platform properties accepted beyond the known ones, from
-    /// `RBE_EXTRA_PLATFORM_PROPERTIES` (comma-separated names); see
+    /// `FERRIS_EXTRA_PLATFORM_PROPERTIES` (comma-separated names); see
     /// [`WorkerRequirements::from_platform_with`].
     extra_platform_properties: Vec<String>,
     /// Executions are taken only while this replica leads and is not
@@ -708,13 +708,13 @@ impl ExecutionService {
             verifier: Arc::new(ResultVerifier::new(cas_backend.clone())),
             cas_backend,
             critical_actions: CriticalActions::default(),
-            default_action_timeout: rbe_core::env::parsed("RBE_DEFAULT_ACTION_TIMEOUT_SECS")
+            default_action_timeout: rbe_core::env::parsed("FERRIS_DEFAULT_ACTION_TIMEOUT_SECS")
                 .filter(|&secs| secs > 0)
                 .map(Duration::from_secs)
                 .unwrap_or(DEFAULT_ACTION_TIMEOUT),
             metrics: None,
             action_cache_log: None,
-            extra_platform_properties: std::env::var("RBE_EXTRA_PLATFORM_PROPERTIES")
+            extra_platform_properties: rbe_core::env::var("FERRIS_EXTRA_PLATFORM_PROPERTIES")
                 .map(|names| parse_property_names(&names))
                 .unwrap_or_default(),
             role: Role::standalone(),
@@ -762,10 +762,10 @@ impl ExecutionService {
     }
 
     /// The tonic server for this service, with message limits of
-    /// [`DEFAULT_MAX_GRPC_MSG_SIZE`] unless `RBE_MAX_GRPC_MSG_SIZE` is set.
+    /// [`DEFAULT_MAX_GRPC_MSG_SIZE`] unless `FERRIS_MAX_GRPC_MSG_SIZE` is set.
     pub fn into_service(self) -> ExecutionServer<Self> {
         let max_msg_size =
-            rbe_core::env::parsed_or("RBE_MAX_GRPC_MSG_SIZE", DEFAULT_MAX_GRPC_MSG_SIZE);
+            rbe_core::env::parsed_or("FERRIS_MAX_GRPC_MSG_SIZE", DEFAULT_MAX_GRPC_MSG_SIZE);
         ExecutionServer::new(self)
             .max_decoding_message_size(max_msg_size)
             .max_encoding_message_size(max_msg_size)

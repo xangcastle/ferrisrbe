@@ -7,10 +7,10 @@ export PATH=/opt/ferris:$PATH BAZELISK_HOME=/home/podman/.cache/bazelisk
 e=/e2e cache=/e2e/cache root=/e2e/cache/bazel/_bazel_podman ws=/e2e/cache/builds/foreign repo=https://git.e2e.test/foreign
 startup=(--output_user_root="$root" --output_base="$root/build" --host_jvm_args=-XX:-UsePerfData --host_jvm_args=-Xmx3g)
 common=(--repository_cache=/home/podman/rc --nobuild --keep_going)
-export FERRIS_API_URL=http://rbe-cache:8080 RBE_ENDPOINT=http://rbe-cache-data:9094 RBE_TOKEN_ENV=RBE_CI_TOKEN
+export FERRIS_API_URL=http://rbe-cache:8080 FERRIS_ENDPOINT=http://rbe-cache-data:9094 FERRIS_TOKEN_ENV=FERRIS_CI_TOKEN
 export FERRIS_CACHE=$cache FERRIS_CENTRAL_DIR=/var/lib/ferris-central FERRIS_CENTRAL_MIN_FREE=${FERRIS_CENTRAL_MIN_FREE:-5G}
 export FERRIS_METRICS_DIR=/e2e/metrics CI_JOB_NAME=e2e CI_PROJECT_URL=$repo
-as_job() { setpriv --reuid=1000 --regid=1000 --clear-groups --inh-caps=-all --bounding-set=-all --no-new-privs env -u RBE_CI_TOKEN HOME=/home/podman USER=podman LOGNAME=podman LANG=C.UTF-8 "$@"; }
+as_job() { setpriv --reuid=1000 --regid=1000 --clear-groups --inh-caps=-all --bounding-set=-all --no-new-privs env -u FERRIS_CI_TOKEN HOME=/home/podman USER=podman LOGNAME=podman LANG=C.UTF-8 "$@"; }
 result() { echo "RESULT $*"; }
 
 profile() {
@@ -22,13 +22,13 @@ profile() {
   cd "$ws"
   local bad=0 build
   for build in 1 2 3 4 5; do
-    as_job RBE_CI_TOKEN="$RBE_CI_TOKEN" bazel "${startup[@]}" build "${common[@]}" --bes_backend=grpc://rbe-cache:9094 \
+    as_job FERRIS_CI_TOKEN="$FERRIS_CI_TOKEN" bazel "${startup[@]}" build "${common[@]}" --bes_backend=grpc://rbe-cache:9094 \
       --credential_helper=rbe-cache=/etc/rbe/rbe_credential_helper \
       --build_metadata=JOB_NAME=e2e --build_metadata=REPO_URL="$repo" --build_metadata=BRANCH_NAME=main \
       --build_metadata=COMMIT_SHA="$(git rev-parse HEAD)" $TARGETS > "/e2e/build-$build.log" 2>&1 || { tail -15 "/e2e/build-$build.log"; bad=$((bad + 1)); }
   done
   grep -aE 'Analyzed|ERROR' /e2e/build-1.log | tail -2 || true
-  curl -fs -H "Authorization: Bearer $RBE_CI_TOKEN" "$FERRIS_API_URL/api/warm-profiles" | jq -c '[.profiles[] | {id, command, bazel}]'
+  curl -fs -H "Authorization: Bearer $FERRIS_CI_TOKEN" "$FERRIS_API_URL/api/warm-profiles" | jq -c '[.profiles[] | {id, command, bazel}]'
   ((bad == 0)) || { result "$bad of 5 builds failed"; return 1; }
   result "cold $(sed -n 's/.*Elapsed time: \([0-9.]*\)s.*/\1/p' /e2e/build-1.log | tail -1)"
 }
@@ -66,7 +66,7 @@ warm() {
       snapshot job-warm build 2> /e2e/job-warm.log || { cat /e2e/job-warm.log; exit 1; }
       cd \$(cat /e2e/job/workspace)
       setpriv --reuid=1000 --regid=1000 --clear-groups --inh-caps=-all --bounding-set=-all --no-new-privs \
-        env -u RBE_CI_TOKEN HOME=/home/podman USER=podman LOGNAME=podman LANG=C.UTF-8 bazel ${startup[*]} build ${common[*]} $TARGETS" > /e2e/job.log 2>&1 &&
+        env -u FERRIS_CI_TOKEN HOME=/home/podman USER=podman LOGNAME=podman LANG=C.UTF-8 bazel ${startup[*]} build ${common[*]} $TARGETS" > /e2e/job.log 2>&1 &&
       ! grep -q 'Starting local Bazel server' /e2e/job.log && grep -q '(0 packages loaded' /e2e/job.log; then
       ok=$((ok + 1))
     else
@@ -129,7 +129,7 @@ client() { # token, then arguments
 }
 client_build() {
   client_ws
-  client "$RBE_CI_TOKEN" $TARGETS > /e2e/client.log 2>&1 || { tail -25 /e2e/client.log; result failed; return 1; }
+  client "$FERRIS_CI_TOKEN" $TARGETS > /e2e/client.log 2>&1 || { tail -25 /e2e/client.log; result failed; return 1; }
   result "ok $(grep -oE '[0-9]+ remote cache hit' /e2e/client.log | head -1)"
 }
 client_reject() {

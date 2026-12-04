@@ -10,8 +10,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 scale_down=${SCALE_DOWN:-15}
 k patch role rbe-cache-leader --type json -p '[{"op":"add","path":"/rules/-","value":
   {"apiGroups":["apps"],"resources":["deployments/scale"],"resourceNames":["rbe-worker"],"verbs":["get","patch"]}}]' >/dev/null
-k set env sts/rbe-cache RBE_AUTOSCALE_DEPLOYMENT=rbe-worker RBE_AUTOSCALE_SLOTS_PER_WORKER=4 \
-  RBE_AUTOSCALE_MAX_WORKERS=3 RBE_AUTOSCALE_SCALE_DOWN_SECS="$scale_down" RBE_AUTOSCALE_INTERVAL_MS=1000 >/dev/null
+k set env sts/rbe-cache FERRIS_AUTOSCALE_DEPLOYMENT=rbe-worker FERRIS_AUTOSCALE_SLOTS_PER_WORKER=4 \
+  FERRIS_AUTOSCALE_MAX_WORKERS=3 FERRIS_AUTOSCALE_SCALE_DOWN_SECS="$scale_down" FERRIS_AUTOSCALE_INTERVAL_MS=1000 >/dev/null
 k rollout status sts/rbe-cache --timeout=600s >/dev/null
 wait_replicas_ready
 replicas() { k get deploy rbe-worker -o jsonpath='{.spec.replicas}'; }

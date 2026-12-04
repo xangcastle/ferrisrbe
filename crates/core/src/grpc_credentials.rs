@@ -13,7 +13,7 @@ use tonic::{Request, Status};
 
 /// PEM CA certificate trusted on top of the bundled Mozilla roots, for a
 /// server whose certificate a private CA signed.
-pub const ENV_TLS_CA_CERT: &str = "RBE_TLS_CA_CERT";
+pub const ENV_TLS_CA_CERT: &str = "FERRIS_TLS_CA_CERT";
 
 /// `endpoint` with TLS when its scheme is `https`: the server certificate
 /// must chain to the Mozilla roots compiled into the binary, or to the CA in
@@ -28,7 +28,7 @@ pub fn with_tls(endpoint: Endpoint) -> Result<Endpoint, tonic::transport::Error>
     }
     let mut tls = ClientTlsConfig::new()
         .ca_certificates(rbe_tls_roots::trusted_root_pems().map(Certificate::from_pem));
-    if let Ok(ca) = std::env::var(ENV_TLS_CA_CERT) {
+    if let Ok(ca) = crate::env::var(ENV_TLS_CA_CERT) {
         tls = tls.ca_certificate(Certificate::from_pem(ca));
     }
     endpoint.tls_config(tls)
@@ -67,7 +67,7 @@ impl BearerAuth {
     ///
     /// When the token is not a valid header value.
     pub fn from_env(name: &str) -> Result<Self, String> {
-        Self::new(std::env::var(name).ok().as_deref())
+        Self::new(crate::env::var(name).ok().as_deref())
     }
 
     /// Whether requests carry a token.

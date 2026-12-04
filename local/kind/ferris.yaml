@@ -105,17 +105,17 @@ spec:
         imagePullPolicy: Never
         env:
         - {name: RUST_LOG, value: "info,rbe_server::server::byte_stream=warn,rbe_server::server::cas_service=warn,rbe_server::server::action_cache_service=warn,rbe_storage::cache=warn"}
-        - {name: RBE_PORT, value: "9094"}
-        - {name: RBE_HTTP_PORT, value: "8080"}
-        - {name: RBE_CACHE_DIR, value: /data}
-        - {name: RBE_BES_DATA_DIR, value: /data/bes}
-        - {name: RBE_CACHE_MAX_SIZE_GB, value: "5"}
-        - {name: RBE_LEADER_LEASE, value: rbe-cache}
-        - {name: RBE_BES_ARCHIVE_SYNC_SECS, value: "20"}
+        - {name: FERRIS_PORT, value: "9094"}
+        - {name: FERRIS_HTTP_PORT, value: "8080"}
+        - {name: FERRIS_CACHE_DIR, value: /data}
+        - {name: FERRIS_BES_DATA_DIR, value: /data/bes}
+        - {name: FERRIS_CACHE_MAX_SIZE_GB, value: "5"}
+        - {name: FERRIS_LEADER_LEASE, value: rbe-cache}
+        - {name: FERRIS_BES_ARCHIVE_SYNC_SECS, value: "20"}
         - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
         - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
-        - {name: RBE_CAS_S3_BUCKET, value: ferris}
-        - {name: RBE_CAS_S3_PREFIX, value: kind/}
+        - {name: FERRIS_CAS_S3_BUCKET, value: ferris}
+        - {name: FERRIS_CAS_S3_PREFIX, value: kind/}
         - {name: AWS_ENDPOINT, value: "http://seaweedfs:8333"}
         - {name: AWS_ALLOW_HTTP, value: "true"}
         - {name: AWS_REGION, value: us-east-1}
@@ -148,15 +148,15 @@ spec:
         imagePullPolicy: Never
         env:
         - {name: RUST_LOG, value: info}
-        - {name: SERVER_ENDPOINT, value: "http://rbe-cache:9094"}
-        - {name: CAS_ENDPOINT, value: "http://rbe-cache-data:9094"}
-        - {name: MAX_CONCURRENT, value: "4"}
-        - {name: WORKDIR, value: /workspace}
-        - {name: WORKER_LABELS, value: "os=linux,arch=arm64"}
-        - {name: RBE_WORKER_NETWORK, value: "off"}
-        - {name: RBE_KEEPALIVE_INTERVAL_SECS, value: "2"}
-        - {name: RBE_RECONNECT_BASE_DELAY_MS, value: "500"}
-        - {name: RBE_RECONNECT_MAX_DELAY_MS, value: "2000"}
-        - {name: RBE_MAX_RECONNECT_ATTEMPTS, value: "100"}
+        - {name: FERRIS_SERVER_ENDPOINT, value: "http://rbe-cache:9094"}
+        - {name: FERRIS_CAS_ENDPOINT, value: "http://rbe-cache-data:9094"}
+        - {name: FERRIS_MAX_CONCURRENT, value: "4"}
+        - {name: FERRIS_WORKDIR, value: /workspace}
+        - {name: FERRIS_WORKER_LABELS, value: "os=linux,arch=arm64"}
+        - {name: FERRIS_WORKER_NETWORK, value: "off"}
+        - {name: FERRIS_KEEPALIVE_INTERVAL_SECS, value: "2"}
+        - {name: FERRIS_RECONNECT_BASE_DELAY_MS, value: "500"}
+        - {name: FERRIS_RECONNECT_MAX_DELAY_MS, value: "2000"}
+        - {name: FERRIS_MAX_RECONNECT_ATTEMPTS, value: "100"}
         volumeMounts: [{name: workspace, mountPath: /workspace}]
       volumes: [{name: workspace, emptyDir: {}}]

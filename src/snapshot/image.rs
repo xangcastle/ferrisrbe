@@ -7,14 +7,14 @@
 //! fixed offsets, compresses each one that holds data and stores it in the
 //! CAS unless it is already there, so a generation uploads only what changed
 //! since the last. The manifest is recorded in the Action Cache under the
-//! name, which keeps it within the caller's tenant. With `RBE_API_URL` the
+//! name, which keeps it within the caller's tenant. With `FERRIS_API_URL` the
 //! chunks go straight to the CAS tier on S3 (`PUT /api/cas/blobs`), which is
 //! where jobs read them, not through the server's disk; and the manifest is
 //! recorded only once S3 holds every chunk it names, inherited ones too, so
 //! a chunk the bucket's lifecycle expired is uploaded again instead of
 //! leaving an image no job can pull.
 //!
-//! `pull` rebuilds the image as a sparse file. With `RBE_API_URL` it reads
+//! `pull` rebuilds the image as a sparse file. With `FERRIS_API_URL` it reads
 //! the chunks straight from S3 through URLs the server signs, so a node
 //! does not share the server's bandwidth with every build; a chunk without
 //! one comes over ByteStream. It leaves the manifest beside the image

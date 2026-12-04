@@ -1,10 +1,10 @@
 //! How much of an action's output travels inline or is kept at all.
 
 /// Environment variable overriding [`inline_output_threshold`], in bytes.
-pub const ENV_INLINE_OUTPUT_THRESHOLD: &str = "RBE_INLINE_OUTPUT_THRESHOLD";
+pub const ENV_INLINE_OUTPUT_THRESHOLD: &str = "FERRIS_INLINE_OUTPUT_THRESHOLD";
 
 /// Environment variable overriding [`max_capture_size`], in bytes.
-pub const ENV_MAX_CAPTURE_SIZE: &str = "RBE_MAX_CAPTURE_SIZE";
+pub const ENV_MAX_CAPTURE_SIZE: &str = "FERRIS_MAX_CAPTURE_SIZE";
 
 /// Size in bytes below which an output is returned inline. Default 1 MiB.
 pub fn inline_output_threshold() -> usize {

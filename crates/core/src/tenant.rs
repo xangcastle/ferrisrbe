@@ -1,15 +1,15 @@
 //! Tenants: the organizations that share one FerrisRBE deployment.
 //!
-//! Tenancy is on when `RBE_TENANT_GROUP_PREFIX` or `RBE_TENANT_GROUPS` is
+//! Tenancy is on when `FERRIS_TENANT_GROUP_PREFIX` or `FERRIS_TENANT_GROUPS` is
 //! set. A user of the OIDC issuer then belongs to the tenant of each of its
 //! groups that starts with the prefix (`/tenants/` makes Keycloak's group
 //! `/tenants/acme` the tenant `acme`, `ferris-` makes Okta's `ferris-acme`
-//! the same) or that `RBE_TENANT_GROUPS` names (`<group>=<tenant>`, for an
+//! the same) or that `FERRIS_TENANT_GROUPS` names (`<group>=<tenant>`, for an
 //! issuer whose groups are ids, like Entra ID's), and a static token to the
 //! tenant written before it (`acme:<token>`). A call acts for one tenant: the
 //! REAPI `instance_name` it names, which must be one of the caller's, or its
 //! only one when it names none. A credential with the role
-//! `RBE_TENANT_OPERATOR_ROLE` acts for any tenant.
+//! `FERRIS_TENANT_OPERATOR_ROLE` acts for any tenant.
 //!
 //! Without tenancy every call acts for [`Tenant::shared`], as before tenants
 //! existed.
@@ -98,14 +98,14 @@ impl fmt::Display for Tenant {
     }
 }
 
-/// How tenants are assigned, from `RBE_TENANT_GROUP_PREFIX`,
-/// `RBE_TENANT_GROUPS` and `RBE_TENANT_OPERATOR_ROLE`.
+/// How tenants are assigned, from `FERRIS_TENANT_GROUP_PREFIX`,
+/// `FERRIS_TENANT_GROUPS` and `FERRIS_TENANT_OPERATOR_ROLE`.
 #[derive(Debug, Clone, Default)]
 pub struct TenancyConfig {
     /// What a group's name starts with when the rest is a tenant.
     pub group_prefix: Option<String>,
     /// Groups named one by one as tenants; `Some` whenever
-    /// `RBE_TENANT_GROUPS` is set, even with no valid entry, so a typo there
+    /// `FERRIS_TENANT_GROUPS` is set, even with no valid entry, so a typo there
     /// leaves tenancy on and refusing rather than off and open.
     pub group_tenants: Option<Vec<(String, Tenant)>>,
     /// Role of the platform's operators, who act for any tenant.
@@ -113,11 +113,11 @@ pub struct TenancyConfig {
 }
 
 impl TenancyConfig {
-    /// The configuration in the environment, and the `RBE_TENANT_GROUPS`
+    /// The configuration in the environment, and the `FERRIS_TENANT_GROUPS`
     /// entries that do not parse, for the caller to log.
     pub fn from_env() -> (Self, Vec<String>) {
         let var = crate::env::non_blank;
-        let (group_tenants, invalid) = match var("RBE_TENANT_GROUPS") {
+        let (group_tenants, invalid) = match var("FERRIS_TENANT_GROUPS") {
             Some(spec) => {
                 let (named, invalid) = parse_group_tenants(&spec);
                 (Some(named), invalid)
@@ -125,9 +125,9 @@ impl TenancyConfig {
             None => (None, Vec::new()),
         };
         let config = Self {
-            group_prefix: var("RBE_TENANT_GROUP_PREFIX"),
+            group_prefix: var("FERRIS_TENANT_GROUP_PREFIX"),
             group_tenants,
-            operator_role: var("RBE_TENANT_OPERATOR_ROLE"),
+            operator_role: var("FERRIS_TENANT_OPERATOR_ROLE"),
         };
         (config, invalid)
     }
@@ -219,7 +219,7 @@ fn parse_group_tenants(spec: &str) -> (Vec<(String, Tenant)>, Vec<String>) {
 }
 
 /// How many actions each tenant may run at once, from
-/// `RBE_TENANT_MAX_RUNNING`: comma-separated `tenant=n` entries, `*=n` for
+/// `FERRIS_TENANT_MAX_RUNNING`: comma-separated `tenant=n` entries, `*=n` for
 /// every tenant without its own. The shared namespace, the platform's own
 /// builds, has no cap.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

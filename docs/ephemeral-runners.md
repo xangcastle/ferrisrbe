@@ -220,7 +220,7 @@ the request for it takes about 50 s more.
   address a later node took had its times mixed; they are not in the table. Why
   the two went was not looked at.
 - The tie is the usual case: a pipeline has one pod of each job waiting, so
-  the image that comes first is the first of `RBE_PREFETCH_JOBS`.
+  the image that comes first is the first of `FERRIS_PREFETCH_JOBS`.
 
 ## Central producers from warm profiles
 
@@ -274,13 +274,13 @@ already there. A block nobody wrote since the last generation lands in the
 same chunk with the same bytes, so a generation uploads only the chunks that
 changed; the push reports how many. The manifest is recorded in the Action
 Cache under the name, so it stays within the caller's tenant. With
-`RBE_API_URL` the chunks go to S3 directly (`PUT /api/cas/blobs`), not
+`FERRIS_API_URL` the chunks go to S3 directly (`PUT /api/cas/blobs`), not
 through the server's disk, and the manifest is recorded only once S3 holds
 every chunk it names (docs/snapshot.md).
 
 `ferris-runner image pull --name <name> <file>` rebuilds the sparse file,
 verifying each chunk against its digest, and prints the metadata given to
-`push --meta`. With `RBE_API_URL` it reads the chunks straight from S3
+`push --meta`. With `FERRIS_API_URL` it reads the chunks straight from S3
 through `POST /api/cas/urls`, so twenty nodes fetching a 10 GB image do not
 share the server's bandwidth with every build; a chunk without a URL, or
 whose URL fails, comes over ByteStream.
