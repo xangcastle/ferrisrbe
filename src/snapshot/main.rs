@@ -362,14 +362,33 @@ async fn run() -> Result<()> {
 
 /// `ferris-runner get`: Bazel's credential helper protocol, so the binary itself
 /// can be a replay's `--credential_helper`. The request on stdin is drained;
-/// every FerrisRBE host gets `FERRIS_CI_TOKEN` as a bearer token, or nothing.
+/// every FerrisRBE host gets `FERRIS_CI_TOKEN` as a bearer token, or the
+/// content of the file `FERRIS_CI_TOKEN_FILE` names, or nothing.
 fn credential_helper_get() -> Result<()> {
     std::io::copy(&mut std::io::stdin(), &mut std::io::sink())?;
     println!(
         "{}",
-        credentials(rbe_core::env::non_empty("FERRIS_CI_TOKEN").as_deref())
+        credentials(
+            ci_token(rbe_core::env::non_empty, |path| std::fs::read_to_string(
+                path
+            )
+            .ok())
+            .as_deref()
+        )
     );
     Ok(())
+}
+
+/// `FERRIS_CI_TOKEN`, else the trimmed content of `FERRIS_CI_TOKEN_FILE`.
+fn ci_token(
+    var: impl Fn(&str) -> Option<String>,
+    read: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    var("FERRIS_CI_TOKEN").or_else(|| {
+        read(&var(produce::TOKEN_FILE_VAR)?)
+            .map(|token| token.trim().to_string())
+            .filter(|token| !token.is_empty())
+    })
 }
 
 fn credentials(token: Option<&str>) -> serde_json::Value {
@@ -614,6 +633,32 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn get_reads_the_token_from_the_environment_or_else_from_its_file() {
+        let var = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| value.to_string())
+            }
+        };
+        let read = |path: &str| (path == "/run/token").then(|| "secret\n".to_string());
+        assert_eq!(
+            ci_token(var(&[("FERRIS_CI_TOKEN", "env")]), read).as_deref(),
+            Some("env")
+        );
+        assert_eq!(
+            ci_token(var(&[("FERRIS_CI_TOKEN_FILE", "/run/token")]), read).as_deref(),
+            Some("secret")
+        );
+        assert_eq!(
+            ci_token(var(&[("FERRIS_CI_TOKEN_FILE", "/missing")]), read),
+            None
+        );
+        assert_eq!(ci_token(var(&[]), read), None);
+    }
 
     #[test]
     fn the_own_credential_helper_answers_with_the_token_or_nothing() {

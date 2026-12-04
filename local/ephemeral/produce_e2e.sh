@@ -53,6 +53,9 @@ echo 'module(name = "e2e")' > MODULE.bazel
 # rc files as the jobs have them: a replay that read them on top of the profile's options would start a server the job's client kills.
 printf 'startup --host_jvm_args=-Xmx2g\nbuild --nobuild_runfile_links --incompatible_strict_action_env\n' > .bazelrc
 touch defs/BUILD.bazel
+mkdir -p tools
+printf '#!/bin/bash\nexec "$BAZEL_REAL" "$@"\n' > tools/bazel
+chmod +x tools/bazel
 printf 'def pkg(n):\n    for i in range(10):\n        native.genrule(name = "g%%d" %% i, outs = ["o%%d" %% i], cmd = "echo %%d > $@" %% (n * i))\n' > defs/defs.bzl
 for n in $(seq 1 200); do
   mkdir -p "p/$n"
@@ -73,7 +76,8 @@ done
 rm -rf "${cache:?}"/*
 
 set -m
-env POD_NAME="$pod" FERRIS_DIR="$e/ferris" FERRIS_CACHE="$cache" FERRIS_SCRATCH="$F/scratch" FERRIS_METRICS_DIR="$e/metrics" \
+env POD_NAME="$pod" FERRIS_GIT_USER=e2e FERRIS_GIT_TOKEN="ferris-leak-git-$id" FERRIS_CI_TOKEN="ferris-leak-ci-$id" \
+  RBE_CI_TOKEN="ferris-leak-ci-$id" E2E_SECRET="ferris-leak-other-$id" FERRIS_DIR="$e/ferris" FERRIS_CACHE="$cache" FERRIS_SCRATCH="$F/scratch" FERRIS_METRICS_DIR="$e/metrics" \
   FERRIS_API_URL="http://127.0.0.1:$http" FERRIS_ORIGINS="$repo" FERRIS_BES_BACKEND="grpc://127.0.0.1:$grpc" \
   FERRIS_INTERVAL=5 FERRIS_IDLE_GC_SECONDS=2 FERRIS_POOL_SIZE=4G FERRIS_ENDPOINT="http://127.0.0.1:$grpc" \
   unshare --pid --fork --mount --mount-proc "$snapshot" produce > "$e/producer.log" 2>&1 &
@@ -112,7 +116,16 @@ unshare --pid --fork --mount --mount-proc bash -euo pipefail -c "
   export FERRIS_API_URL=http://127.0.0.1:$http FERRIS_ENDPOINT=http://127.0.0.1:$grpc CI_JOB_NAME=e2e CI_PROJECT_URL=$repo
   '$snapshot' job-warm build
   cd \$(cat $e/job/workspace)
-  runuser -u podman -- env HOME=/home/podman bazel ${startup[*]} build //... 2>&1 | tee $e/job.log"
+  runuser -u podman -- env HOME=/home/podman bazel ${startup[*]} build //... 2>&1 | tee $e/job.log
+  if tr '\\0' '\\n' < /proc/\$(cat $root/build/server/server.pid.txt)/environ | grep ferris-leak- > $e/leaked.env; then
+    echo \"the resumed server carries the producer's environment: \$(cut -d= -f1 $e/leaked.env | tr '\\n' ' ')\"
+    exit 1
+  fi"
+leaked=$(grep -rlaE "ferris-leak-(git|other)-$id" "$e/central" "$e/job" 2> /dev/null | head -3 || true)
+[[ -z $leaked ]] || { echo "the producer's secrets are in the dump: $leaked"; exit 1; }
+if grep -rqaF "ferris-leak-ci-$id" "$e/central" 2> /dev/null; then
+  echo "the producer's FerrisRBE token is in the dump, as Bazel's credential cache keeps it"
+fi
 if grep -q "discarding analysis cache" "$e/job.log"; then
   echo "the job's options differ from the replay's: $(grep "discarding analysis cache" "$e/job.log")"
   exit 1

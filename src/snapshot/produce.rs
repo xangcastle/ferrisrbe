@@ -86,13 +86,27 @@ const DEFAULT_DOWNLOADS: &str = "minimal";
 /// `.git/config`, which every job pod inherits.
 const CREDENTIAL_HELPER: &str = "credential.helper=!f() { echo \"username=${FERRIS_GIT_USER:-}\"; echo \"password=${FERRIS_GIT_TOKEN:-}\"; }; f";
 
+/// What a replay takes from the producer's environment. The Bazel server
+/// the first replay starts keeps its client's environment, and the dump of
+/// that server reaches every job, so the producer's tokens stay out of it.
+const REPLAY_ENV: &[&str] = &["LANG", "LC_ALL", "LC_CTYPE", "PATH", "TMPDIR", "TZ"];
+/// What a replay sets itself on top of [`REPLAY_ENV`].
+const SET_BY_REPLAY: &[&str] = &["GITLAB_CI", "HOME", "LOGNAME", "USER", TOKEN_FILE_VAR];
+/// What a shell exports on its own, so a `tools/bazel` wrapper in bash puts
+/// it in the server's environment whatever the replay passed.
+const SET_BY_SHELL: &[&str] = &["OLDPWD", "PWD", "SHLVL", "_"];
+/// Names the file `ferris-runner get` reads the FerrisRBE token from, so the
+/// token is in no replay's environment.
+pub(crate) const TOKEN_FILE_VAR: &str = "FERRIS_CI_TOKEN_FILE";
+
 /// Where a runner image keeps the jobs' credential helper, which the
 /// replays use too when no other is named.
 const MOUNTED_CREDENTIAL_HELPER: &str = "/etc/rbe/rbe_credential_helper";
 
 /// The credential helper the replays hand to Bazel for FerrisRBE's hosts:
-/// `FERRIS_CREDENTIAL_HELPER`, which must exist; else the mounted one; else,
-/// with a token to give, this binary (`ferris-runner get`); else none, which the
+/// `FERRIS_CREDENTIAL_HELPER`, which must exist; else, with a token to give,
+/// this binary (`ferris-runner get`), which reads it from the file
+/// [`TOKEN_FILE_VAR`] names; else the mounted one; else none, which the
 /// replays of an authenticated server then fail without, so it is said.
 fn credential_helper(
     named: Option<String>,
@@ -109,13 +123,13 @@ fn credential_helper(
         );
         return Ok(Some(helper));
     }
-    if mounted.exists() {
-        return Ok(Some(mounted.to_path_buf()));
-    }
     if token {
         return Ok(Some(
             own().context("locating this binary for `ferris-runner get`")?,
         ));
+    }
+    if mounted.exists() {
+        return Ok(Some(mounted.to_path_buf()));
     }
     eprintln!(
         "ferris: no credential helper ({} absent, no FERRIS_CI_TOKEN): replays reach FerrisRBE without credentials",
@@ -149,6 +163,9 @@ struct Settings {
     origins: Vec<String>,
     bes_backend: Option<String>,
     credential_helper: Option<PathBuf>,
+    /// What the replays pass on from this environment: [`REPLAY_ENV`] and
+    /// the names `FERRIS_REPLAY_ENV` lists.
+    replay_env: Vec<String>,
     /// The profile the pod was launched for (`produce --once`).
     want: Option<String>,
 }
@@ -200,6 +217,7 @@ impl Settings {
                 var("FERRIS_CI_TOKEN").is_some(),
                 std::env::current_exe,
             )?,
+            replay_env: replay_env_names(var("FERRIS_REPLAY_ENV")),
             pod,
             ordinal,
             dir,
@@ -368,6 +386,76 @@ pub(crate) fn as_job_user(program: &str) -> Command {
         .env("USER", &job.name)
         .env("LOGNAME", &job.name);
     command
+}
+
+/// A file removed when it goes out of scope, so the token file lasts no
+/// longer than the replays, even when one fails.
+struct RemovedOnDrop(Option<PathBuf>);
+
+impl Drop for RemovedOnDrop {
+    fn drop(&mut self) {
+        if let Some(file) = &self.0 {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+}
+
+/// [`REPLAY_ENV`] and the names in `extra`, separated by commas or spaces.
+fn replay_env_names(extra: Option<String>) -> Vec<String> {
+    let mut names: Vec<String> = REPLAY_ENV.iter().map(|name| name.to_string()).collect();
+    for name in extra.iter().flat_map(|extra| extra.split([',', ' '])) {
+        if !name.is_empty() && !names.iter().any(|known| known == name) {
+            names.push(name.to_string());
+        }
+    }
+    names
+}
+
+/// `bazel` as the job user with nothing of the producer's environment but
+/// `passed`, and the token file, if any.
+fn replay_bazel(passed: &[String], token_file: Option<&Path>) -> Command {
+    let job = job_user();
+    let mut command = Command::new("bazel");
+    command.uid(job.uid).gid(job.gid).env_clear();
+    for name in passed {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    command
+        .env("HOME", &job.home)
+        .env("USER", &job.name)
+        .env("LOGNAME", &job.name)
+        .env("GITLAB_CI", "true");
+    if let Some(file) = token_file {
+        command.env(TOKEN_FILE_VAR, file);
+    }
+    command
+}
+
+/// The names in `server` that came from the producer's environment
+/// (`producer`) without a replay passing them on: a server resumed from an
+/// image made before the replays had an environment of their own carries
+/// the producer's tokens.
+fn inherited(server: &[String], producer: &[String], passed: &[String]) -> Vec<String> {
+    let mut names: Vec<String> = server
+        .iter()
+        .filter(|name| producer.contains(name))
+        .filter(|name| !passed.contains(name))
+        .filter(|name| !SET_BY_REPLAY.contains(&name.as_str()))
+        .filter(|name| !SET_BY_SHELL.contains(&name.as_str()))
+        .cloned()
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The names of this process's environment.
+fn producer_env_names() -> Vec<String> {
+    std::env::vars_os()
+        .map(|(name, _)| name.to_string_lossy().into_owned())
+        .collect()
 }
 
 pub(crate) fn git(args: &[&str]) -> Command {
@@ -867,6 +955,56 @@ impl Producer {
         Ok(!hits.is_empty())
     }
 
+    /// Writes the FerrisRBE token where `ferris-runner get` reads it for the
+    /// replays, readable by the job user alone and outside the image.
+    fn token_file(&self) -> Result<Option<PathBuf>> {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        if self.settings.token.is_empty() {
+            return Ok(None);
+        }
+        let file = self.settings.dir.join("ci-token");
+        let _ = std::fs::remove_file(&file);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o400)
+            .open(&file)
+            .and_then(|mut out| out.write_all(self.settings.token.as_bytes()))
+            .with_context(|| format!("writing {}", file.display()))?;
+        std::os::unix::fs::chown(&file, Some(job_user().uid), Some(job_user().gid))?;
+        Ok(Some(file))
+    }
+
+    /// The servers of `root` that carry variables of this environment no
+    /// replay passed on, with those names.
+    fn servers_with_producer_env(&self, root: &Path) -> Result<Vec<(PathBuf, Vec<String>)>> {
+        let producer = producer_env_names();
+        Ok(bazel_server::server_environments(root)?
+            .into_iter()
+            .map(|(output_base, names)| {
+                (
+                    output_base,
+                    inherited(&names, &producer, &self.settings.replay_env),
+                )
+            })
+            .filter(|(_, names)| !names.is_empty())
+            .collect())
+    }
+
+    /// Fails before a dump of a server that carries the producer's
+    /// environment, which would reach every job.
+    fn refuse_producer_env(&self, root: &Path) -> Result<()> {
+        if let Some((output_base, names)) = self.servers_with_producer_env(root)?.first() {
+            bail!(
+                "the Bazel server of {} carries {} from the producer's environment; it is not dumped",
+                output_base.display(),
+                names.join(", ")
+            );
+        }
+        Ok(())
+    }
+
     /// Replays the profile's command until its server holds the analysis.
     /// `--keep_going`: analysis and execution overlap, so a failing action
     /// would otherwise abort the analysis the jobs need warm. The replay
@@ -879,11 +1017,13 @@ impl Producer {
         let stat_everything = self.checkout(profile)?;
         let log_file = self.settings.dir.join("warm.log");
         let bep = self.settings.dir.join("warm.bep.json");
+        let token_file = RemovedOnDrop(self.token_file()?);
+        let token_file = &token_file.0;
         for replay in 0..REPLAYS {
             std::fs::File::create(&bep)?;
             std::os::unix::fs::chown(&bep, Some(job_user().uid), Some(job_user().gid))?;
             let output = std::fs::File::create(&log_file)?;
-            let mut command = as_job_user("bazel");
+            let mut command = replay_bazel(&self.settings.replay_env, token_file.as_deref());
             let mut reporting = vec![
                 format!("--build_metadata=FERRIS_PROFILE={}", profile.id),
                 "--keep_going".to_string(),
@@ -911,7 +1051,6 @@ impl Producer {
             }
             command
                 .current_dir(&profile.workspace)
-                .env("GITLAB_CI", "true")
                 .args(replay_command_line(
                     profile,
                     &reporting,
@@ -970,6 +1109,7 @@ impl Producer {
             "git rev-parse",
         )?;
         std::thread::sleep(self.settings.idle_gc);
+        self.refuse_producer_env(&root)?;
         bazel_server::checkpoint_all(&root, Some(&self.settings.scratch), true)?;
         unsafe { libc::sync() };
         let s = &self.settings;
@@ -1186,7 +1326,18 @@ impl Producer {
                 None,
                 false,
             ) {
-                Ok(()) => true,
+                Ok(()) => match self.servers_with_producer_env(&root)?.first() {
+                    None => true,
+                    Some((_, names)) => {
+                        log(format!(
+                            "the resumed server of {} carries {} from the producer's environment; warming it cold",
+                            profile.id,
+                            names.join(", ")
+                        ));
+                        bazel_server::stop_servers(root.parent().unwrap_or(&root));
+                        false
+                    }
+                },
                 Err(e) => {
                     log(format!(
                         "could not resume the servers of {}, warming them over the image: {e:#}",
@@ -1229,6 +1380,7 @@ impl Producer {
             "git rev-parse",
         )?;
         std::thread::sleep(self.settings.idle_gc);
+        self.refuse_producer_env(root)?;
         bazel_server::checkpoint_all(root, Some(&self.settings.scratch), false)?;
         reap_orphans();
         unsafe { libc::sync() };
@@ -1272,7 +1424,7 @@ mod tests {
     }
 
     #[test]
-    fn a_named_helper_must_exist_and_the_mounted_one_wins_over_this_binary() {
+    fn a_named_helper_must_exist_and_this_binary_wins_over_the_mounted_one_with_a_token() {
         let dir = tempfile::tempdir().unwrap();
         let mounted = dir.path().join("rbe_credential_helper");
         let own = || Ok(PathBuf::from("/usr/local/bin/ferris-runner"));
@@ -1290,6 +1442,10 @@ mod tests {
         std::fs::write(&mounted, "").unwrap();
         assert_eq!(
             credential_helper(None, &mounted, true, own).unwrap(),
+            Some(PathBuf::from("/usr/local/bin/ferris-runner"))
+        );
+        assert_eq!(
+            credential_helper(None, &mounted, false, own).unwrap(),
             Some(mounted.clone())
         );
         assert_eq!(
@@ -1301,6 +1457,64 @@ mod tests {
             )
             .unwrap(),
             Some(mounted.clone())
+        );
+    }
+
+    #[test]
+    fn the_replays_pass_on_only_the_listed_names() {
+        let names = replay_env_names(Some("HTTPS_PROXY, NO_PROXY,PATH".into()));
+        assert_eq!(
+            names,
+            [
+                "LANG",
+                "LC_ALL",
+                "LC_CTYPE",
+                "PATH",
+                "TMPDIR",
+                "TZ",
+                "HTTPS_PROXY",
+                "NO_PROXY"
+            ]
+        );
+        assert_eq!(replay_env_names(None), REPLAY_ENV);
+    }
+
+    #[test]
+    fn a_server_carries_what_came_from_the_producer_and_no_replay_passed() {
+        let names = |list: &[&str]| list.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let producer = names(&[
+            "PATH",
+            "HOME",
+            "FERRIS_GIT_TOKEN",
+            "RBE_CI_TOKEN",
+            "POD_NAME",
+            "PWD",
+            "SHLVL",
+            "_",
+        ]);
+        let passed = replay_env_names(None);
+        let clean = names(&[
+            "PATH",
+            "HOME",
+            "USER",
+            "GITLAB_CI",
+            "BAZELISK_SKIP_WRAPPER",
+            TOKEN_FILE_VAR,
+            "PWD",
+            "SHLVL",
+            "_",
+        ]);
+        assert!(inherited(&clean, &producer, &passed).is_empty());
+        let resumed = names(&[
+            "PATH",
+            "RBE_CI_TOKEN",
+            "FERRIS_GIT_TOKEN",
+            "POD_NAME",
+            "BAZEL_REAL",
+        ]);
+        assert_eq!(
+            inherited(&resumed, &producer, &passed),
+            ["FERRIS_GIT_TOKEN", "POD_NAME", "RBE_CI_TOKEN"]
         );
     }
 

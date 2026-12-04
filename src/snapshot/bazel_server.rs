@@ -475,6 +475,31 @@ pub fn remove_dumps(output_user_root: &Path) {
     }
 }
 
+/// The names of the environment each running server of `output_user_root`
+/// was started with, from `/proc/<pid>/environ`.
+pub fn server_environments(output_user_root: &Path) -> Result<Vec<(PathBuf, Vec<String>)>> {
+    let mut found = Vec::new();
+    for output_base in output_bases(output_user_root)? {
+        let Some(pid) = running_server(&output_base) else {
+            continue;
+        };
+        let environ = std::fs::read(format!("/proc/{pid}/environ"))
+            .with_context(|| format!("reading the environment of the Bazel server {pid}"))?;
+        found.push((output_base, environ_names(&environ)));
+    }
+    Ok(found)
+}
+
+/// The variable names in a `/proc/<pid>/environ` buffer.
+fn environ_names(environ: &[u8]) -> Vec<String> {
+    environ
+        .split(|byte| *byte == 0)
+        .filter_map(|entry| entry.split(|byte| *byte == b'=').next())
+        .filter(|name| !name.is_empty())
+        .map(|name| String::from_utf8_lossy(name).into_owned())
+        .collect()
+}
+
 /// Stops every Bazel server of every output user root under `dir`: SIGTERM,
 /// then SIGKILL to those still running after `STOP_WAIT`. Only a process
 /// whose start time matches `server.starttime` is signalled, so a PID reused
@@ -703,6 +728,14 @@ mod tests {
         assert!(all.contains(&pid));
         assert!(all.windows(2).all(|w| w[0] < w[1]));
         assert!(threads_below(pid, 1).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_environment_names_are_read_up_to_each_equals_sign() {
+        assert_eq!(
+            environ_names(b"PATH=/bin\0FERRIS_GIT_TOKEN=a=b\0\0=odd\0EMPTY=\0"),
+            ["PATH", "FERRIS_GIT_TOKEN", "EMPTY"]
+        );
     }
 
     #[test]
